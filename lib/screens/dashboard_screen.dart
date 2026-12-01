@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/xtream_models.dart';
+import '../services/cache_service.dart';
 import '../services/mpv_config.dart';
 import '../services/player_manager.dart';
 import '../services/storage_service.dart';
@@ -82,6 +83,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   String _liveFormat = 'ts';
   String _defaultAspectRatio = 'fit';
   String _decoderMode = 'hw_plus';
+  int _cacheSizeBytes = 0;
+  bool _loadingCacheSize = false;
+  bool _clearingCache = false;
 
   @override
   void initState() {
@@ -255,7 +259,41 @@ class _DashboardScreenState extends State<DashboardScreen>
       StorageService.loadFavorites().then((list) {
         if (mounted) setState(() => _favorites = list);
       });
+    } else if (section == TvNavSection.settings) {
+      _refreshCacheSize();
     }
+  }
+
+  Future<void> _refreshCacheSize() async {
+    if (_loadingCacheSize) return;
+    setState(() => _loadingCacheSize = true);
+    final size = await CacheService.getCacheSizeBytes();
+    if (!mounted) return;
+    setState(() {
+      _cacheSizeBytes = size;
+      _loadingCacheSize = false;
+    });
+  }
+
+  Future<void> _clearCacheManually() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    final result = await CacheService.clearCacheNow();
+    if (!mounted) return;
+    setState(() {
+      _cacheSizeBytes = result.bytesAfter;
+      _clearingCache = false;
+    });
+    final freedLabel = CacheService.formatBytes(result.bytesFreed);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.bytesFreed > 0
+              ? 'Cache Berhasil Dibersihkan! ($freedLabel dibebaskan)'
+              : 'Cache Berhasil Dibersihkan!',
+        ),
+      ),
+    );
   }
 
   bool _isFavoriteItem(FavoriteType type, int id) {
@@ -1285,6 +1323,109 @@ class _DashboardScreenState extends State<DashboardScreen>
                             style: TextStyle(
                               fontSize: 11,
                               color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    // Panel Penyimpanan & Cache
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfacePanel,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppTheme.borderSubtle),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.cleaning_services_rounded,
+                                color: AppTheme.accentBlueBright,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Penyimpanan & Cache',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                _loadingCacheSize
+                                    ? 'Menghitung...'
+                                    : 'Cache saat ini: ${CacheService.formatBytes(_cacheSizeBytes)}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.accentBlueBright,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Auto-clear aktif (batas 100 MB & tiap launch) • Buffer video RAM-only (maks. 48 MB)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TvFocusable(
+                            borderRadius: BorderRadius.circular(7),
+                            onPressed: _clearCacheManually,
+                            builder: (_, isFocused) => Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              color: isFocused
+                                  ? AppTheme.accentBlue
+                                  : AppTheme.surfaceElevated,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (_clearingCache)
+                                    const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  else
+                                    Icon(
+                                      Icons.delete_sweep_rounded,
+                                      size: 18,
+                                      color: isFocused
+                                          ? Colors.white
+                                          : AppTheme.accentBlueBright,
+                                    ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    _clearingCache
+                                        ? 'Membersihkan Cache...'
+                                        : 'Hapus Cache Sekarang',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isFocused
+                                          ? Colors.white
+                                          : AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],

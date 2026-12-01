@@ -50,12 +50,13 @@ Future<void> configureIptvPlayer(Player player) async {
 
   const props = <String, String>{
     'cache': 'yes',
+    'cache-on-disk': 'no',
     'cache-secs': '6',
     'cache-pause': 'yes',
     'cache-pause-initial': 'yes',
     'cache-pause-wait': '1.5',
-    'demuxer-max-bytes': '64MiB',
-    'demuxer-max-back-bytes': '16MiB',
+    'demuxer-max-bytes': '48MiB',
+    'demuxer-max-back-bytes': '12MiB',
     'demuxer-readahead-secs': '6',
     'network-timeout': '15',
     'video-sync': 'audio',

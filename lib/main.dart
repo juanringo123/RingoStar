@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'screens/splash_screen.dart';
+import 'services/cache_service.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -20,8 +21,37 @@ Future<void> main() async {
   runApp(const RingoStarApp());
 }
 
-class RingoStarApp extends StatelessWidget {
+class RingoStarApp extends StatefulWidget {
   const RingoStarApp({super.key});
+
+  @override
+  State<RingoStarApp> createState() => _RingoStarAppState();
+}
+
+class _RingoStarAppState extends State<RingoStarApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Pembersihan cache otomatis berkala saat aplikasi pertama kali dibuka.
+    CacheService.autoClearCache(isAppLaunch: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) {
+      CacheService.autoClearCache(isAppLaunch: false);
+    } else if (state == AppLifecycleState.detached) {
+      CacheService.autoClearCache(isAppLaunch: false, forceOnExit: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
