@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/xtream_models.dart';
+import '../services/mpv_config.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
@@ -84,10 +85,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late String _liveFormat;
 
   int _aspectIndex = 0;
-  bool _showOverlay = true;
+  bool _showOverlay = false;
   bool _showZapBanner = false;
   bool _isBuffering = true;
   bool _isPlaying = true;
+  bool _userPaused = false;
+  int _reconnectAttempts = 0;
   String? _errorMessage;
   String _osdMessage = '';
 
@@ -99,6 +102,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _overlayTimer;
   Timer? _zapTimer;
   Timer? _osdTimer;
+  Timer? _reconnectTimer;
 
   @override
   void initState() {
@@ -119,10 +123,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
     _videoController = VideoController(_player);
+    configureIptvPlayer(_player);
 
     _subscriptions.add(
       _player.stream.playing.listen((playing) {
-        if (mounted) setState(() => _isPlaying = playing);
+        if (!mounted) return;
+        setState(() => _isPlaying = playing);
+        if (playing) {
+          _reconnectAttempts = 0;
+        }
+      }),
+    );
+    _subscriptions.add(
+      _player.stream.completed.listen((completed) {
+        if (!mounted ||
+            !completed ||
+            _userPaused ||
+            widget.mediaType != PlayerMediaType.live) {
+          return;
+        }
+        if (_reconnectAttempts >= 5) return;
+        _reconnectAttempts++;
+        _reconnectTimer?.cancel();
+        _showOsd('Menyambung ulang (${_reconnectAttempts}/5)...');
+        _reconnectTimer = Timer(const Duration(milliseconds: 1500), () {
+          if (mounted && !_userPaused) {
+            _openCurrentMedia();
+          }
+        });
       }),
     );
     _subscriptions.add(
@@ -163,7 +191,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     await _refreshFavoriteState();
     await _openCurrentMedia();
-    _scheduleOverlayHide();
+    _showOsd(_currentTitle);
 
     if (widget.mediaType == PlayerMediaType.live &&
         widget.liveChannels.isNotEmpty) {
@@ -172,6 +200,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _openCurrentMedia() async {
+    _userPaused = false;
     setState(() {
       _errorMessage = null;
       _isBuffering = true;
@@ -261,6 +290,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _overlayTimer?.cancel();
     _zapTimer?.cancel();
     _osdTimer?.cancel();
+    _reconnectTimer?.cancel();
     for (final sub in _subscriptions) {
       sub.cancel();
     }
@@ -605,17 +635,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return '$minutes:$seconds';
   }
 
+  void _handleBackNavigation() {
+    if (_showOverlay) {
+      _overlayTimer?.cancel();
+      setState(() => _showOverlay = false);
+      _rootFocusNode.requestFocus();
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
   KeyEventResult _handleRootKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
+    if (key == LogicalKeyboardKey.escape) {
+      _handleBackNavigation();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.goBack) {
+      return KeyEventResult.ignored;
+    }
+
     if (_showOverlay) {
       _scheduleOverlayHide();
-      if (key == LogicalKeyboardKey.escape ||
-          key == LogicalKeyboardKey.goBack) {
-        Navigator.of(context).pop();
-        return KeyEventResult.handled;
-      }
       return KeyEventResult.ignored;
     }
 
@@ -652,12 +696,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     if (key == LogicalKeyboardKey.mediaPlayPause) {
+      _userPaused = _isPlaying;
       _player.playOrPause();
-      return KeyEventResult.handled;
-    }
-
-    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
-      Navigator.of(context).pop();
       return KeyEventResult.handled;
     }
 
@@ -675,7 +715,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             widget.seriesEpisodes.length > 1);
 
     return PopScope(
-      canPop: true,
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          _handleBackNavigation();
+        }
+      },
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Focus(
@@ -693,6 +738,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Video(
                     controller: _videoController,
                     controls: NoVideoControls,
+                    pauseUponEnteringBackgroundMode: false,
                     fit: preset.fit,
                     aspectRatio: preset.aspectRatio,
                   ),
@@ -1127,6 +1173,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                           : Icons.play_arrow_rounded,
                                       label: _isPlaying ? 'Jeda' : 'Putar',
                                       onPressed: () {
+                                        _userPaused = _isPlaying;
                                         _player.playOrPause();
                                         _scheduleOverlayHide();
                                       },

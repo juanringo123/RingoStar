@@ -113,9 +113,12 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
 
   int _aspectIndex = 0;
   String _osdMessage = '';
+  bool _userPaused = false;
+  int _reconnectAttempts = 0;
   Timer? _infoBarTimer;
   Timer? _osdTimer;
   Timer? _epgDebounce;
+  Timer? _reconnectTimer;
   DateTime? _fullscreenOkDownAt;
   bool _fullscreenLongPressFired = false;
 
@@ -157,7 +160,28 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
   void _bindPlayerStreams() {
     _playerSubs.add(
       widget.player.stream.playing.listen((v) {
-        if (mounted) setState(() => _isPlaying = v);
+        if (!mounted) return;
+        setState(() => _isPlaying = v);
+        if (v) {
+          _reconnectAttempts = 0;
+        }
+      }),
+    );
+    _playerSubs.add(
+      widget.player.stream.completed.listen((completed) {
+        if (!mounted || !completed || _userPaused || _playingChannel == null) {
+          return;
+        }
+        if (_reconnectAttempts >= 5) return;
+        _reconnectAttempts++;
+        _reconnectTimer?.cancel();
+        _showOsd('Menyambung ulang (${_reconnectAttempts}/5)...');
+        final target = _playingChannel!;
+        _reconnectTimer = Timer(const Duration(milliseconds: 1500), () {
+          if (mounted && !_userPaused && _playingChannel?.streamId == target.streamId) {
+            _openChannelMedia(target);
+          }
+        });
       }),
     );
     _playerSubs.add(
@@ -211,6 +235,7 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     _infoBarTimer?.cancel();
     _osdTimer?.cancel();
     _epgDebounce?.cancel();
+    _reconnectTimer?.cancel();
     for (final sub in _playerSubs) {
       sub.cancel();
     }
@@ -246,6 +271,9 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
   }
 
   Future<void> _playInPreview(LiveStream channel) async {
+    _userPaused = false;
+    _reconnectAttempts = 0;
+    _reconnectTimer?.cancel();
     setState(() {
       _playingChannel = channel;
       _focusedChannel = channel;
@@ -253,7 +281,10 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
       _isBuffering = true;
     });
     _loadEpgForChannelAndNeighbors(channel);
+    await _openChannelMedia(channel);
+  }
 
+  Future<void> _openChannelMedia(LiveStream channel) async {
     final url = widget.service.buildLiveUrl(
       channel.streamId,
       extension: widget.liveFormat,
@@ -726,10 +757,12 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     final key = event.logicalKey;
 
     if (event is KeyDownEvent) {
-      if (key == LogicalKeyboardKey.escape ||
-          key == LogicalKeyboardKey.goBack) {
+      if (key == LogicalKeyboardKey.escape) {
         handleSystemBack();
         return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.goBack) {
+        return KeyEventResult.ignored;
       }
 
       if (_showChannelOverlay) {
@@ -794,6 +827,7 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
       }
 
       if (key == LogicalKeyboardKey.mediaPlayPause) {
+        _userPaused = _isPlaying;
         widget.player.playOrPause();
         _showOsd(_isPlaying ? 'Jeda' : 'Putar');
         return KeyEventResult.handled;
@@ -872,11 +906,54 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
       );
     }
 
-    if (_isFullscreen) {
-      return _buildFullscreenPlayer();
-    }
+    final preset = _aspectPresets[_aspectIndex];
 
-    return _buildTvGuideLayout();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Lapisan dasar: TV Guide saat normal, hitam pekat saat Fullscreen
+        if (!_isFullscreen)
+          _buildTvGuideLayout()
+        else
+          const Positioned.fill(child: ColoredBox(color: Colors.black)),
+
+        // SATU widget Video persisten agar perpindahan Preview <-> Fullscreen tanpa remount/pause
+        Positioned(
+          top: _isFullscreen ? 0 : 14,
+          right: _isFullscreen ? 0 : 16,
+          left: _isFullscreen ? 0 : null,
+          bottom: _isFullscreen ? 0 : null,
+          width: _isFullscreen ? null : 306,
+          height: _isFullscreen ? null : 170,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(_isFullscreen ? 0 : 7),
+            child: ColoredBox(
+              color: Colors.black,
+              child: Video(
+                key: const ValueKey('persistent_live_video'),
+                controller: widget.videoController,
+                controls: NoVideoControls,
+                pauseUponEnteringBackgroundMode: false,
+                fit: preset.fit,
+                aspectRatio: preset.aspectRatio,
+              ),
+            ),
+          ),
+        ),
+
+        // Overlay kotak Preview (saat TV Guide) atau Overlay Fullscreen TiviMate
+        if (!_isFullscreen)
+          Positioned(
+            top: 14,
+            right: 16,
+            width: 306,
+            height: 170,
+            child: _buildPreviewOverlayBox(),
+          )
+        else
+          Positioned.fill(child: _buildFullscreenOverlayLayer()),
+      ],
+    );
   }
 
   // ===========================================================================
@@ -888,7 +965,6 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
         highlighted != null ? (_epgCache[highlighted.streamId] ?? []) : <EpgListing>[];
     final currentProgram = highlightedEpg.isNotEmpty ? highlightedEpg.first : null;
     final visibleChannels = _channelsForGroup(_selectedGroupId);
-    final preset = _aspectPresets[_aspectIndex];
 
     return Column(
       children: [
@@ -1091,97 +1167,8 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
                       ),
               ),
               const SizedBox(width: 18),
-              // Kanan Atas: Kotak Video Preview Live (16:9)
-              TvFocusable(
-                borderRadius: BorderRadius.circular(7),
-                onPressed: _enterFullscreen,
-                builder: (_, isFocused) {
-                  return Container(
-                    width: 306,
-                    height: 170,
-                    color: Colors.black,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Video(
-                          controller: widget.videoController,
-                          controls: NoVideoControls,
-                          fit: preset.fit,
-                          aspectRatio: preset.aspectRatio,
-                        ),
-                        if (_isBuffering && _playerError == null)
-                          const Center(
-                            child: SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: AppTheme.accentBlue,
-                              ),
-                            ),
-                          ),
-                        if (_playerError != null)
-                          Container(
-                            color: Colors.black.withAlpha(190),
-                            padding: const EdgeInsets.all(10),
-                            child: const Center(
-                              child: Text(
-                                'Stream Preview Error\nTekan OK untuk cek di Fullscreen',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: AppTheme.danger,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                        // Label saluran aktif di pojok bawah preview
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 5,
-                            ),
-                            color: Colors.black.withAlpha(170),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 14,
-                                  color: AppTheme.accentBlueBright,
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    _playingChannel?.name ?? 'Preview',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                                Icon(
-                                  Icons.fullscreen_rounded,
-                                  size: 15,
-                                  color: isFocused
-                                      ? AppTheme.accentBlueBright
-                                      : AppTheme.textSecondary,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+              // Slot kosong untuk kotak Video Preview Live (diisi oleh Video persisten di Stack luar)
+              const SizedBox(width: 306, height: 170),
             ],
           ),
         ),
@@ -1720,10 +1707,95 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     );
   }
 
+  Widget _buildPreviewOverlayBox() {
+    return TvFocusable(
+      borderRadius: BorderRadius.circular(7),
+      onPressed: _enterFullscreen,
+      builder: (_, isFocused) {
+        return SizedBox(
+          width: 306,
+          height: 170,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_isBuffering && _playerError == null)
+                const Center(
+                  child: SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: AppTheme.accentBlue,
+                    ),
+                  ),
+                ),
+              if (_playerError != null)
+                Container(
+                  color: Colors.black.withAlpha(190),
+                  padding: const EdgeInsets.all(10),
+                  child: const Center(
+                    child: Text(
+                      'Stream Preview Error\nTekan OK untuk cek di Fullscreen',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppTheme.danger,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                  color: Colors.black.withAlpha(170),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.play_arrow_rounded,
+                        size: 14,
+                        color: AppTheme.accentBlueBright,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          _playingChannel?.name ?? 'Preview',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.fullscreen_rounded,
+                        size: 15,
+                        color: isFocused
+                            ? AppTheme.accentBlueBright
+                            : AppTheme.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   // ===========================================================================
   // 2. MODE FULLSCREEN TIVIMATE + OVERLAYS
   // ===========================================================================
-  Widget _buildFullscreenPlayer() {
+  Widget _buildFullscreenOverlayLayer() {
     final preset = _aspectPresets[_aspectIndex];
     final ch = _playingChannel;
     final epg = ch != null ? (_epgCache[ch.streamId] ?? []) : <EpgListing>[];
@@ -1748,20 +1820,9 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
             if (_showInfoBar) _scheduleInfoBarHide();
           }
         },
-        child: Container(
-          color: Colors.black,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Surface Video Native
-              Center(
-                child: Video(
-                  controller: widget.videoController,
-                  controls: NoVideoControls,
-                  fit: preset.fit,
-                  aspectRatio: preset.aspectRatio,
-                ),
-              ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
 
               // Buffering indicator
               if (_isBuffering && _playerError == null)
@@ -2081,7 +2142,6 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
               if (_showQuickMenu) _buildRightQuickMenu(),
             ],
           ),
-        ),
       ),
     );
   }

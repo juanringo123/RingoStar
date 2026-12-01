@@ -1,8 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../models/xtream_models.dart';
+import '../services/mpv_config.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
@@ -33,7 +35,8 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with WidgetsBindingObserver {
   final GlobalKey<TiviMateLiveViewState> _liveViewKey = GlobalKey();
 
   TvNavSection _selectedSection = TvNavSection.liveTv;
@@ -85,6 +88,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _livePlayer = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,
@@ -92,6 +96,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
     _liveVideoController = VideoController(_livePlayer);
+    configureIptvPlayer(_livePlayer);
 
     _searchController.addListener(() {
       final q = _searchController.text.trim().toLowerCase();
@@ -101,6 +106,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
 
     _initDashboard();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _livePlayer.pause();
+    } else if (state == AppLifecycleState.resumed &&
+        _selectedSection == TvNavSection.liveTv) {
+      _livePlayer.play();
+    }
   }
 
   Future<void> _initDashboard() async {
@@ -113,6 +128,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     for (final node in _sidebarNodes.values) {
       node.dispose();
@@ -358,13 +374,73 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _confirmExitApp() async {
+    final shouldExit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keluar dari Ringo Star?'),
+        content: const Text(
+          'Apakah Anda yakin ingin menutup aplikasi Ringo Star?',
+        ),
+        actions: [
+          TvFocusable(
+            autofocus: true,
+            borderRadius: BorderRadius.circular(7),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            builder: (_, isFocused) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              color: isFocused ? AppTheme.accentBlue : AppTheme.surface,
+              child: const Text('Batal'),
+            ),
+          ),
+          TvFocusable(
+            borderRadius: BorderRadius.circular(7),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            builder: (_, isFocused) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              color: isFocused ? AppTheme.danger : AppTheme.danger.withAlpha(190),
+              child: const Text(
+                'Keluar',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldExit == true) {
+      await _livePlayer.stop();
+      SystemNavigator.pop();
+    }
+  }
+
+  void _handleDashboardBack() {
+    if (_isLiveFullscreen) {
+      _liveViewKey.currentState?.handleSystemBack();
+      return;
+    }
+    if (_selectedSection != TvNavSection.liveTv) {
+      _onSelectSection(TvNavSection.liveTv);
+      return;
+    }
+    if (!_sidebarExpanded) {
+      _sidebarNodes[_selectedSection]?.requestFocus();
+      return;
+    }
+    _confirmExitApp();
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_isLiveFullscreen,
+      canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _isLiveFullscreen) {
-          _liveViewKey.currentState?.handleSystemBack();
+        if (!didPop) {
+          _handleDashboardBack();
         }
       },
       child: Scaffold(

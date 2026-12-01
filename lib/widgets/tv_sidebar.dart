@@ -148,7 +148,6 @@ class TvSidebar extends StatelessWidget {
                       focusBorderColor: AppTheme.focusHighlight,
                       borderWidth: 1.8,
                       onPressed: () => onSelectSection(spec.section),
-                      onFocus: () => onSelectSection(spec.section),
                       builder: (context, isFocused) {
                         final bgColor = isFocused
                             ? AppTheme.accentBlue
