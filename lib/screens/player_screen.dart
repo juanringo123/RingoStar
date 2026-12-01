@@ -6,7 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/xtream_models.dart';
-import '../services/mpv_config.dart';
+import '../services/player_manager.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
@@ -60,7 +60,8 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
   static const List<_AspectPreset> _aspectPresets = [
     _AspectPreset('fit', 'Auto (Fit)', BoxFit.contain, null),
     _AspectPreset('16:9', '16:9', BoxFit.fill, 16 / 9),
@@ -107,6 +108,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
 
     _currentIndex = widget.initialIndex;
@@ -119,6 +121,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _initPreferencesAndPlay();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      if (widget.mediaType == PlayerMediaType.live) {
+        MediaPlayerManager.instance.stop();
+      } else {
+        MediaPlayerManager.instance.pause();
+      }
+    }
+  }
+
   Future<void> _initPreferencesAndPlay() async {
     final savedRatio = await StorageService.loadAspectRatio();
     final ratioIdx = _aspectPresets.indexWhere((e) => e.key == savedRatio);
@@ -126,23 +139,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() => _aspectIndex = ratioIdx);
     }
 
-    final decoderMode = await StorageService.loadDecoderMode();
-    final player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
-        title: 'Ringo Star Player',
-      ),
-    );
-    final controller = VideoController(
-      player,
-      configuration: buildTvVideoControllerConfig(decoderMode),
-    );
-    await configureIptvPlayer(player);
-
-    if (!mounted) {
-      await player.dispose();
-      return;
-    }
+    await MediaPlayerManager.instance.ensureInitialized();
+    final player = MediaPlayerManager.instance.player;
+    final controller = MediaPlayerManager.instance.controller;
+    if (!mounted || player == null || controller == null) return;
 
     _player = player;
     _videoController = controller;
@@ -219,9 +219,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<void> _openCurrentMedia() async {
-    final player = _player;
-    if (player == null) return;
+  Future<void> _openCurrentMedia({
+    Duration debounce = Duration.zero,
+    bool forceReopen = true,
+  }) async {
     _userPaused = false;
     setState(() {
       _errorMessage = null;
@@ -229,14 +230,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
 
     try {
-      await player.open(
-        Media(
-          _currentUrl,
-          httpHeaders: const {
-            'User-Agent': 'RingoStarIPTV/1.0 (AndroidTV)',
-          },
-        ),
-        play: true,
+      await MediaPlayerManager.instance.playUrl(
+        _currentUrl,
+        debounce: debounce,
+        forceReopen: forceReopen,
       );
     } catch (e) {
       if (mounted) {
@@ -309,6 +306,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _overlayTimer?.cancel();
     _zapTimer?.cancel();
     _osdTimer?.cancel();
@@ -316,10 +314,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final sub in _subscriptions) {
       sub.cancel();
     }
-    _player?.dispose();
+    _subscriptions.clear();
     _rootFocusNode.dispose();
     _playPauseFocusNode.dispose();
     WakelockPlus.disable();
+    MediaPlayerManager.instance.stop();
     super.dispose();
   }
 
@@ -378,7 +377,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (mounted) setState(() => _showZapBanner = false);
       });
       await _refreshFavoriteState();
-      await _openCurrentMedia();
+      await _openCurrentMedia(
+        debounce: const Duration(milliseconds: 300),
+        forceReopen: true,
+      );
       _loadLiveEpg(ch.streamId);
     } else if (widget.mediaType == PlayerMediaType.series &&
         widget.seriesEpisodes.length > 1) {
@@ -399,7 +401,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _zapTimer = Timer(const Duration(seconds: 3), () {
         if (mounted) setState(() => _showZapBanner = false);
       });
-      await _openCurrentMedia();
+      await _openCurrentMedia(
+        debounce: const Duration(milliseconds: 300),
+        forceReopen: true,
+      );
     }
   }
 
@@ -721,7 +726,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     if (key == LogicalKeyboardKey.mediaPlayPause) {
       _userPaused = _isPlaying;
-      _player?.playOrPause();
+      MediaPlayerManager.instance.playOrPause();
       return KeyEventResult.handled;
     }
 
@@ -1201,7 +1206,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       label: _isPlaying ? 'Jeda' : 'Putar',
                                       onPressed: () {
                                         _userPaused = _isPlaying;
-                                        _player?.playOrPause();
+                                        MediaPlayerManager.instance.playOrPause();
                                         _scheduleOverlayHide();
                                       },
                                     ),

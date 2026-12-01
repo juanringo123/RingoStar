@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/xtream_models.dart';
 import '../services/mpv_config.dart';
+import '../services/player_manager.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
@@ -194,7 +195,7 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
         final target = _playingChannel!;
         _reconnectTimer = Timer(const Duration(milliseconds: 1500), () {
           if (mounted && !_userPaused && _playingChannel?.streamId == target.streamId) {
-            _openChannelMedia(target);
+            _openChannelMedia(target, forceReopen: true);
           }
         });
       }),
@@ -260,11 +261,13 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     for (final sub in _playerSubs) {
       sub.cancel();
     }
+    _playerSubs.clear();
     _fullscreenRootFocus.dispose();
     _firstChannelFocus.dispose();
     _overlayFirstFocus.dispose();
     _quickMenuFirstFocus.dispose();
     WakelockPlus.disable();
+    MediaPlayerManager.instance.stop();
     super.dispose();
   }
 
@@ -291,7 +294,11 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     return true;
   }
 
-  Future<void> _playInPreview(LiveStream channel) async {
+  Future<void> _playInPreview(
+    LiveStream channel, {
+    Duration debounce = const Duration(milliseconds: 120),
+    bool forceReopen = false,
+  }) async {
     _userPaused = false;
     _reconnectAttempts = 0;
     _reconnectTimer?.cancel();
@@ -302,21 +309,27 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
       _isBuffering = true;
     });
     _loadEpgForChannelAndNeighbors(channel);
-    await _openChannelMedia(channel);
+    await _openChannelMedia(
+      channel,
+      debounce: debounce,
+      forceReopen: forceReopen,
+    );
   }
 
-  Future<void> _openChannelMedia(LiveStream channel) async {
+  Future<void> _openChannelMedia(
+    LiveStream channel, {
+    Duration debounce = Duration.zero,
+    bool forceReopen = false,
+  }) async {
     final url = widget.service.buildLiveUrl(
       channel.streamId,
       extension: widget.liveFormat,
     );
     try {
-      await widget.player.open(
-        Media(
-          url,
-          httpHeaders: const {'User-Agent': 'RingoStarIPTV/1.0 (AndroidTV)'},
-        ),
-        play: true,
+      await MediaPlayerManager.instance.playUrl(
+        url,
+        debounce: debounce,
+        forceReopen: forceReopen,
       );
     } catch (e) {
       if (mounted) {
@@ -477,11 +490,14 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     final nextIdx = (safeIdx + delta + activeList.length) % activeList.length;
     final nextChannel = activeList[nextIdx];
 
-    await _playInPreview(nextChannel);
     if (_isFullscreen) {
       setState(() => _showInfoBar = true);
       _scheduleInfoBarHide(duration: const Duration(seconds: 4));
     }
+    await _playInPreview(
+      nextChannel,
+      debounce: const Duration(milliseconds: 300),
+    );
   }
 
   void _cycleAspectRatio() {
@@ -499,7 +515,11 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     widget.onLiveFormatChanged(nextFormat);
     _showOsd('Format Stream: ${nextFormat.toUpperCase()}');
     if (_playingChannel != null) {
-      await _playInPreview(_playingChannel!);
+      await _playInPreview(
+        _playingChannel!,
+        debounce: Duration.zero,
+        forceReopen: true,
+      );
     }
   }
 
@@ -849,7 +869,7 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
 
       if (key == LogicalKeyboardKey.mediaPlayPause) {
         _userPaused = _isPlaying;
-        widget.player.playOrPause();
+        MediaPlayerManager.instance.playOrPause();
         _showOsd(_isPlaying ? 'Jeda' : 'Putar');
         return KeyEventResult.handled;
       }
@@ -1918,7 +1938,13 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
                             TvFocusable(
                               autofocus: true,
                               onPressed: () {
-                                if (ch != null) _playInPreview(ch);
+                                if (ch != null) {
+                                  _playInPreview(
+                                    ch,
+                                    debounce: Duration.zero,
+                                    forceReopen: true,
+                                  );
+                                }
                               },
                               builder: (_, isFocused) => Container(
                                 padding: const EdgeInsets.symmetric(

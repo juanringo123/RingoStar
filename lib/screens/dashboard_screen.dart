@@ -1,10 +1,9 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import '../models/xtream_models.dart';
 import '../services/mpv_config.dart';
+import '../services/player_manager.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
@@ -52,9 +51,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     TvNavSection.settings: FocusNode(),
   };
 
-  // Shared Player untuk Live TV Preview <-> Fullscreen tanpa reload stream
-  Player? _livePlayer;
-  VideoController? _liveVideoController;
+  bool _playerReady = false;
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -101,50 +98,24 @@ class _DashboardScreenState extends State<DashboardScreen>
     _initDashboard();
   }
 
-  Future<void> _initLivePlayer(String mode) async {
-    final player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
-        title: 'Ringo Star Live',
-      ),
-    );
-    final controller = VideoController(
-      player,
-      configuration: buildTvVideoControllerConfig(mode),
-    );
-    await configureIptvPlayer(player);
-    if (!mounted) {
-      await player.dispose();
-      return;
-    }
-    setState(() {
-      _livePlayer = player;
-      _liveVideoController = controller;
-    });
-  }
-
   Future<void> _switchDecoderMode(String mode) async {
-    if (_decoderMode == mode && _livePlayer != null) return;
-    await StorageService.saveDecoderMode(mode);
-    final oldPlayer = _livePlayer;
+    if (_decoderMode == mode && MediaPlayerManager.instance.isReady) return;
     if (mounted) {
       setState(() {
         _decoderMode = mode;
-        _livePlayer = null;
-        _liveVideoController = null;
+        _playerReady = false;
       });
     }
-    await oldPlayer?.dispose();
-    await _initLivePlayer(mode);
+    await MediaPlayerManager.instance.switchDecoderMode(mode);
+    if (mounted) {
+      setState(() => _playerReady = MediaPlayerManager.instance.isReady);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      _livePlayer?.pause();
-    } else if (state == AppLifecycleState.resumed &&
-        _selectedSection == TvNavSection.liveTv) {
-      _livePlayer?.play();
+      MediaPlayerManager.instance.stop();
     }
   }
 
@@ -153,7 +124,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     _liveFormat = await StorageService.loadLiveFormat();
     _defaultAspectRatio = await StorageService.loadAspectRatio();
     _decoderMode = await StorageService.loadDecoderMode();
-    await _initLivePlayer(_decoderMode);
+    await MediaPlayerManager.instance.ensureInitialized(
+      decoderMode: _decoderMode,
+    );
+    if (mounted) {
+      setState(() => _playerReady = MediaPlayerManager.instance.isReady);
+    }
     await _loadLiveData();
   }
 
@@ -164,7 +140,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     for (final node in _sidebarNodes.values) {
       node.dispose();
     }
-    _livePlayer?.dispose();
+    MediaPlayerManager.instance.stop();
     widget.service.dispose();
     super.dispose();
   }
@@ -252,12 +228,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   void _onSelectSection(TvNavSection section) {
     if (_selectedSection == section) return;
 
-    // Jeda preview Live TV saat keluar dari tab Live TV agar tidak memakan bandwidth
+    // Putuskan stream Live TV saat keluar dari tab Live TV agar suara tidak berjalan di latar belakang
     if (_selectedSection == TvNavSection.liveTv &&
         section != TvNavSection.liveTv) {
-      _livePlayer?.pause();
-    } else if (section == TvNavSection.liveTv) {
-      _livePlayer?.play();
+      MediaPlayerManager.instance.stop();
     }
 
     setState(() {
@@ -294,7 +268,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _openLivePlayerFromSearch(LiveStream ch) {
-    _livePlayer?.pause();
+    MediaPlayerManager.instance.stop();
     final idx = _liveStreams.indexWhere((e) => e.streamId == ch.streamId);
     final playlist = idx >= 0 ? _liveStreams : [ch];
     final safeIdx = idx >= 0 ? idx : 0;
@@ -325,7 +299,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _openVodDetail(VodStream vod) {
-    _livePlayer?.pause();
+    MediaPlayerManager.instance.stop();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => VodDetailScreen(
@@ -341,7 +315,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _openSeriesDetail(SeriesItem series) {
-    _livePlayer?.pause();
+    MediaPlayerManager.instance.stop();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SeriesDetailScreen(
@@ -395,7 +369,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
 
     if (confirmed == true) {
-      await _livePlayer?.stop();
+      await MediaPlayerManager.instance.stop();
       await StorageService.clearCredentials();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -444,7 +418,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
 
     if (shouldExit == true) {
-      await _livePlayer?.stop();
+      await MediaPlayerManager.instance.stop();
       SystemNavigator.pop();
     }
   }
@@ -512,9 +486,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   Widget _buildMainContent() {
     switch (_selectedSection) {
       case TvNavSection.liveTv:
-        final livePlayer = _livePlayer;
-        final liveController = _liveVideoController;
-        if (livePlayer == null || liveController == null) {
+        final livePlayer = MediaPlayerManager.instance.player;
+        final liveController = MediaPlayerManager.instance.controller;
+        if (!_playerReady || livePlayer == null || liveController == null) {
           return const Center(
             child: CircularProgressIndicator(color: AppTheme.accentBlue),
           );
@@ -1270,7 +1244,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
-                            children: const [
+                            children: [
                               ('hw_plus', 'HW+ (MediaCodec)'),
                               ('hw', 'HW (GPU)'),
                               ('sw', 'SW (CPU)'),
