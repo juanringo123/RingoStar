@@ -6,6 +6,9 @@
 -keep class is.xyz.mpv.** { *; }
 -dontwarn is.xyz.mpv.**
 
+# Flutter Play Core deferred components optional warnings
+-dontwarn com.google.android.play.core.**
+
 # Flutter & Kotlin keep rules
 -keep class io.flutter.app.** { *; }
 -keep class io.flutter.plugin.** { *; }

@@ -49,7 +49,42 @@ jobs:
           cp /tmp/flutter_gen/android/settings.gradle* android/
           cp /tmp/flutter_gen/android/app/build.gradle* android/app/
 
-          sed -i 's/com\.ringostar\.ringo_star_tv/com.ringostar.iptv/g' android/app/build.gradle*
+          python3 - <<'PY'
+          import glob, re
+
+          for path in glob.glob('android/app/build.gradle*'):
+              with open(path, 'r', encoding='utf-8') as f:
+                  text = f.read()
+
+              text = text.replace('com.ringostar.ringo_star_tv', 'com.ringostar.iptv')
+              is_kts = path.endswith('.kts')
+              minify_line = 'isMinifyEnabled = false' if is_kts else 'minifyEnabled = false'
+              shrink_line = 'isShrinkResources = false' if is_kts else 'shrinkResources = false'
+
+              if re.search(r'(isMinifyEnabled|minifyEnabled)\s*=?\s*\w+', text):
+                  text = re.sub(r'(isMinifyEnabled|minifyEnabled)\s*=?\s*\w+', minify_line, text)
+              else:
+                  text = re.sub(
+                      r'(signingConfig\s*=[^\n]+)',
+                      rf'\1\n            {minify_line}',
+                      text,
+                      count=1,
+                  )
+
+              if re.search(r'(isShrinkResources|shrinkResources)\s*=?\s*\w+', text):
+                  text = re.sub(r'(isShrinkResources|shrinkResources)\s*=?\s*\w+', shrink_line, text)
+              else:
+                  text = re.sub(
+                      r'((?:isMinifyEnabled|minifyEnabled)\s*=\s*false)',
+                      rf'\1\n            {shrink_line}',
+                      text,
+                      count=1,
+                  )
+
+              with open(path, 'w', encoding='utf-8') as f:
+                  f.write(text)
+          PY
+
           chmod +x android/gradlew
 
           echo "=== gradle-wrapper.properties ==="
