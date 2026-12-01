@@ -96,7 +96,16 @@ jobs:
         run: flutter pub get
 
       - name: Build Android APK (Release)
-        run: flutter build apk --release
+        run: |
+          for i in 1 2 3; do
+            echo "Build attempt $i/3..."
+            if flutter build apk --release; then
+              exit 0
+            fi
+            echo "Build attempt $i failed (possible transient GitHub asset CDN error), retrying in 15s..."
+            sleep 15
+          done
+          exit 1
 
       - name: Rename release APK
         run: cp build/app/outputs/flutter-apk/app-release.apk RingoStar-AndroidTV.apk
