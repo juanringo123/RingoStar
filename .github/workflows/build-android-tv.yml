@@ -1,0 +1,67 @@
+name: Build Ringo Star Android TV APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Android TV Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Bootstrap Gradle wrapper if missing
+        run: |
+          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            flutter create --platforms=android --org com.ringostar --project-name ringo_star_tv /tmp/flutter_wrapper_gen
+            mkdir -p android/gradle/wrapper
+            cp /tmp/flutter_wrapper_gen/android/gradlew android/gradlew
+            cp /tmp/flutter_wrapper_gen/android/gradlew.bat android/gradlew.bat
+            cp /tmp/flutter_wrapper_gen/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
+            chmod +x android/gradlew
+          fi
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Android APK (Release)
+        run: flutter build apk --release
+
+      - name: Rename release APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk RingoStar-AndroidTV.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RingoStar-AndroidTV-APK
+          path: RingoStar-AndroidTV.apk
+
+      - name: Publish APK to GitHub Release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Ringo Star Android TV (Latest APK)
+          make_latest: true
+          files: RingoStar-AndroidTV.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
