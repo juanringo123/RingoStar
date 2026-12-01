@@ -69,8 +69,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _AspectPreset('stretch', 'Stretch', BoxFit.fill, null),
   ];
 
-  late final Player _player;
-  late final VideoController _videoController;
+  Player? _player;
+  VideoController? _videoController;
 
   final FocusNode _rootFocusNode = FocusNode();
   final FocusNode _playPauseFocusNode = FocusNode();
@@ -116,26 +116,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _currentUrl = widget.streamUrl;
     _liveFormat = widget.initialLiveFormat;
 
-    _player = Player(
+    _initPreferencesAndPlay();
+  }
+
+  Future<void> _initPreferencesAndPlay() async {
+    final savedRatio = await StorageService.loadAspectRatio();
+    final ratioIdx = _aspectPresets.indexWhere((e) => e.key == savedRatio);
+    if (ratioIdx >= 0 && mounted) {
+      setState(() => _aspectIndex = ratioIdx);
+    }
+
+    final decoderMode = await StorageService.loadDecoderMode();
+    final player = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,
         title: 'Ringo Star Player',
       ),
     );
-    _videoController = VideoController(_player);
-    configureIptvPlayer(_player);
+    final controller = VideoController(
+      player,
+      configuration: buildTvVideoControllerConfig(decoderMode),
+    );
+    await configureIptvPlayer(player);
+
+    if (!mounted) {
+      await player.dispose();
+      return;
+    }
+
+    _player = player;
+    _videoController = controller;
 
     _subscriptions.add(
-      _player.stream.playing.listen((playing) {
+      player.stream.playing.listen((playing) {
         if (!mounted) return;
-        setState(() => _isPlaying = playing);
-        if (playing) {
-          _reconnectAttempts = 0;
+        if (playing) _reconnectAttempts = 0;
+        if (_isPlaying != playing) {
+          setState(() => _isPlaying = playing);
         }
       }),
     );
     _subscriptions.add(
-      _player.stream.completed.listen((completed) {
+      player.stream.completed.listen((completed) {
         if (!mounted ||
             !completed ||
             _userPaused ||
@@ -154,22 +176,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
     );
     _subscriptions.add(
-      _player.stream.buffering.listen((buffering) {
-        if (mounted) setState(() => _isBuffering = buffering);
+      player.stream.buffering.listen((buffering) {
+        if (mounted && _isBuffering != buffering) {
+          setState(() => _isBuffering = buffering);
+        }
       }),
     );
     _subscriptions.add(
-      _player.stream.position.listen((pos) {
-        if (mounted) setState(() => _position = pos);
+      player.stream.position.listen((pos) {
+        _position = pos;
+        if (mounted && _showOverlay) {
+          setState(() {});
+        }
       }),
     );
     _subscriptions.add(
-      _player.stream.duration.listen((dur) {
-        if (mounted) setState(() => _duration = dur);
+      player.stream.duration.listen((dur) {
+        if (mounted && _duration != dur) {
+          setState(() => _duration = dur);
+        }
       }),
     );
     _subscriptions.add(
-      _player.stream.error.listen((err) {
+      player.stream.error.listen((err) {
         if (mounted && err.isNotEmpty) {
           setState(() {
             _errorMessage = err;
@@ -179,16 +208,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
     );
 
-    _initPreferencesAndPlay();
-  }
-
-  Future<void> _initPreferencesAndPlay() async {
-    final savedRatio = await StorageService.loadAspectRatio();
-    final ratioIdx = _aspectPresets.indexWhere((e) => e.key == savedRatio);
-    if (ratioIdx >= 0 && mounted) {
-      setState(() => _aspectIndex = ratioIdx);
-    }
-
+    setState(() {});
     await _refreshFavoriteState();
     await _openCurrentMedia();
     _showOsd(_currentTitle);
@@ -200,6 +220,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _openCurrentMedia() async {
+    final player = _player;
+    if (player == null) return;
     _userPaused = false;
     setState(() {
       _errorMessage = null;
@@ -207,7 +229,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
 
     try {
-      await _player.open(
+      await player.open(
         Media(
           _currentUrl,
           httpHeaders: const {
@@ -294,7 +316,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final sub in _subscriptions) {
       sub.cancel();
     }
-    _player.dispose();
+    _player?.dispose();
     _rootFocusNode.dispose();
     _playPauseFocusNode.dispose();
     WakelockPlus.disable();
@@ -388,7 +410,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final clamped = target < Duration.zero
         ? Duration.zero
         : (target > _duration ? _duration : target);
-    await _player.seek(clamped);
+    await _player?.seek(clamped);
     final sign = offset.isNegative ? '-' : '+';
     _showOsd('Seek $sign${offset.inSeconds.abs()} detik (${_formatDuration(clamped)})');
   }
@@ -422,9 +444,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _openTrackPicker({required bool isAudio}) async {
+    final player = _player;
+    if (player == null) return;
     _overlayTimer?.cancel();
-    final tracks = _player.state.tracks;
-    final currentTrack = _player.state.track;
+    final tracks = player.state.tracks;
+    final currentTrack = player.state.track;
 
     await showDialog<void>(
       context: context,
@@ -449,7 +473,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           autofocus: selected || index == 0,
                           borderRadius: BorderRadius.circular(10),
                           onPressed: () {
-                            _player.setAudioTrack(track);
+                            player.setAudioTrack(track);
                             Navigator.of(ctx).pop();
                             _showOsd('Audio: $label');
                           },
@@ -528,7 +552,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           autofocus: selected || index == 0,
                           borderRadius: BorderRadius.circular(10),
                           onPressed: () {
-                            _player.setSubtitleTrack(track);
+                            player.setSubtitleTrack(track);
                             Navigator.of(ctx).pop();
                             _showOsd('Subtitle: $label');
                           },
@@ -697,7 +721,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     if (key == LogicalKeyboardKey.mediaPlayPause) {
       _userPaused = _isPlaying;
-      _player.playOrPause();
+      _player?.playOrPause();
       return KeyEventResult.handled;
     }
 
@@ -734,15 +758,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
               fit: StackFit.expand,
               children: [
                 // Surface Video Native (libmpv / media_kit)
-                Center(
-                  child: Video(
-                    controller: _videoController,
-                    controls: NoVideoControls,
-                    pauseUponEnteringBackgroundMode: false,
-                    fit: preset.fit,
-                    aspectRatio: preset.aspectRatio,
+                if (_videoController != null)
+                  Center(
+                    child: RepaintBoundary(
+                      child: Video(
+                        controller: _videoController!,
+                        controls: NoVideoControls,
+                        pauseUponEnteringBackgroundMode: false,
+                        fit: preset.fit,
+                        aspectRatio: preset.aspectRatio,
+                      ),
+                    ),
                   ),
-                ),
 
                 // Indikator Buffering
                 if (_isBuffering && _errorMessage == null)
@@ -1174,7 +1201,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       label: _isPlaying ? 'Jeda' : 'Putar',
                                       onPressed: () {
                                         _userPaused = _isPlaying;
-                                        _player.playOrPause();
+                                        _player?.playOrPause();
                                         _scheduleOverlayHide();
                                       },
                                     ),

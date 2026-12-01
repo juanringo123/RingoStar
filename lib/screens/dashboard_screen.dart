@@ -53,8 +53,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   };
 
   // Shared Player untuk Live TV Preview <-> Fullscreen tanpa reload stream
-  late final Player _livePlayer;
-  late final VideoController _liveVideoController;
+  Player? _livePlayer;
+  VideoController? _liveVideoController;
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -84,19 +84,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   FavoriteType? _favoriteFilter;
   String _liveFormat = 'ts';
   String _defaultAspectRatio = 'fit';
+  String _decoderMode = 'hw_plus';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _livePlayer = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 32 * 1024 * 1024,
-        title: 'Ringo Star Live',
-      ),
-    );
-    _liveVideoController = VideoController(_livePlayer);
-    configureIptvPlayer(_livePlayer);
 
     _searchController.addListener(() {
       final q = _searchController.text.trim().toLowerCase();
@@ -108,13 +101,50 @@ class _DashboardScreenState extends State<DashboardScreen>
     _initDashboard();
   }
 
+  Future<void> _initLivePlayer(String mode) async {
+    final player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 32 * 1024 * 1024,
+        title: 'Ringo Star Live',
+      ),
+    );
+    final controller = VideoController(
+      player,
+      configuration: buildTvVideoControllerConfig(mode),
+    );
+    await configureIptvPlayer(player);
+    if (!mounted) {
+      await player.dispose();
+      return;
+    }
+    setState(() {
+      _livePlayer = player;
+      _liveVideoController = controller;
+    });
+  }
+
+  Future<void> _switchDecoderMode(String mode) async {
+    if (_decoderMode == mode && _livePlayer != null) return;
+    await StorageService.saveDecoderMode(mode);
+    final oldPlayer = _livePlayer;
+    if (mounted) {
+      setState(() {
+        _decoderMode = mode;
+        _livePlayer = null;
+        _liveVideoController = null;
+      });
+    }
+    await oldPlayer?.dispose();
+    await _initLivePlayer(mode);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      _livePlayer.pause();
+      _livePlayer?.pause();
     } else if (state == AppLifecycleState.resumed &&
         _selectedSection == TvNavSection.liveTv) {
-      _livePlayer.play();
+      _livePlayer?.play();
     }
   }
 
@@ -122,7 +152,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     _favorites = await StorageService.loadFavorites();
     _liveFormat = await StorageService.loadLiveFormat();
     _defaultAspectRatio = await StorageService.loadAspectRatio();
-    if (mounted) setState(() {});
+    _decoderMode = await StorageService.loadDecoderMode();
+    await _initLivePlayer(_decoderMode);
     await _loadLiveData();
   }
 
@@ -133,7 +164,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     for (final node in _sidebarNodes.values) {
       node.dispose();
     }
-    _livePlayer.dispose();
+    _livePlayer?.dispose();
     widget.service.dispose();
     super.dispose();
   }
@@ -224,9 +255,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     // Jeda preview Live TV saat keluar dari tab Live TV agar tidak memakan bandwidth
     if (_selectedSection == TvNavSection.liveTv &&
         section != TvNavSection.liveTv) {
-      _livePlayer.pause();
+      _livePlayer?.pause();
     } else if (section == TvNavSection.liveTv) {
-      _livePlayer.play();
+      _livePlayer?.play();
     }
 
     setState(() {
@@ -263,7 +294,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _openLivePlayerFromSearch(LiveStream ch) {
-    _livePlayer.pause();
+    _livePlayer?.pause();
     final idx = _liveStreams.indexWhere((e) => e.streamId == ch.streamId);
     final playlist = idx >= 0 ? _liveStreams : [ch];
     final safeIdx = idx >= 0 ? idx : 0;
@@ -294,7 +325,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _openVodDetail(VodStream vod) {
-    _livePlayer.pause();
+    _livePlayer?.pause();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => VodDetailScreen(
@@ -310,7 +341,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _openSeriesDetail(SeriesItem series) {
-    _livePlayer.pause();
+    _livePlayer?.pause();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SeriesDetailScreen(
@@ -364,7 +395,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
 
     if (confirmed == true) {
-      await _livePlayer.stop();
+      await _livePlayer?.stop();
       await StorageService.clearCredentials();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -413,7 +444,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
 
     if (shouldExit == true) {
-      await _livePlayer.stop();
+      await _livePlayer?.stop();
       SystemNavigator.pop();
     }
   }
@@ -481,16 +512,24 @@ class _DashboardScreenState extends State<DashboardScreen>
   Widget _buildMainContent() {
     switch (_selectedSection) {
       case TvNavSection.liveTv:
+        final livePlayer = _livePlayer;
+        final liveController = _liveVideoController;
+        if (livePlayer == null || liveController == null) {
+          return const Center(
+            child: CircularProgressIndicator(color: AppTheme.accentBlue),
+          );
+        }
         return TiviMateLiveView(
           key: _liveViewKey,
           service: widget.service,
-          player: _livePlayer,
-          videoController: _liveVideoController,
+          player: livePlayer,
+          videoController: liveController,
           categories: _liveCategories,
           streams: _liveStreams,
           favorites: _favorites,
           liveFormat: _liveFormat,
           defaultAspectRatio: _defaultAspectRatio,
+          decoderMode: _decoderMode,
           isLoading: _loadingLive,
           loadError: _liveError,
           onRetry: () => _loadLiveData(forceRefresh: true),
@@ -503,6 +542,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           onAspectRatioChanged: (ratio) {
             if (mounted) setState(() => _defaultAspectRatio = ratio);
           },
+          onDecoderModeChanged: _switchDecoderMode,
           onFullscreenChanged: (isFs) {
             if (mounted) setState(() => _isLiveFullscreen = isFs);
           },
@@ -1217,6 +1257,61 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 ),
                               );
                             }).toList(),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Decoder Video: ${decoderModeLabel(_decoderMode)}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: const [
+                              ('hw_plus', 'HW+ (MediaCodec)'),
+                              ('hw', 'HW (GPU)'),
+                              ('sw', 'SW (CPU)'),
+                            ].map((entry) {
+                              final modeKey = entry.$1;
+                              final modeText = entry.$2;
+                              final selected = _decoderMode == modeKey;
+                              return TvFocusable(
+                                borderRadius: BorderRadius.circular(6),
+                                onPressed: () => _switchDecoderMode(modeKey),
+                                builder: (_, isFocused) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 7,
+                                  ),
+                                  color: selected
+                                      ? AppTheme.accentBlue
+                                      : (isFocused
+                                          ? AppTheme.surfaceHover
+                                          : AppTheme.surfaceElevated),
+                                  child: Text(
+                                    modeText,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: selected
+                                          ? Colors.white
+                                          : AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'HW+ paling mulus untuk Android TV; ganti ke HW jika gambar gelap.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.textMuted,
+                            ),
                           ),
                         ],
                       ),

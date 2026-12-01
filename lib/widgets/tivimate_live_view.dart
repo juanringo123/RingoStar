@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/xtream_models.dart';
+import '../services/mpv_config.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
@@ -36,6 +37,7 @@ class TiviMateLiveView extends StatefulWidget {
   final List<FavoriteItem> favorites;
   final String liveFormat;
   final String defaultAspectRatio;
+  final String decoderMode;
   final bool isLoading;
   final String? loadError;
   final LiveStream? initialPlayingChannel;
@@ -43,6 +45,7 @@ class TiviMateLiveView extends StatefulWidget {
   final ValueChanged<List<FavoriteItem>> onFavoritesChanged;
   final ValueChanged<String> onLiveFormatChanged;
   final ValueChanged<String> onAspectRatioChanged;
+  final ValueChanged<String>? onDecoderModeChanged;
   final ValueChanged<bool> onFullscreenChanged;
 
   const TiviMateLiveView({
@@ -55,6 +58,7 @@ class TiviMateLiveView extends StatefulWidget {
     required this.favorites,
     required this.liveFormat,
     required this.defaultAspectRatio,
+    this.decoderMode = 'hw_plus',
     required this.isLoading,
     required this.loadError,
     this.initialPlayingChannel,
@@ -62,6 +66,7 @@ class TiviMateLiveView extends StatefulWidget {
     required this.onFavoritesChanged,
     required this.onLiveFormatChanged,
     required this.onAspectRatioChanged,
+    this.onDecoderModeChanged,
     required this.onFullscreenChanged,
   });
 
@@ -141,6 +146,16 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
   @override
   void didUpdateWidget(covariant TiviMateLiveView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player) {
+      for (final sub in _playerSubs) {
+        sub.cancel();
+      }
+      _playerSubs.clear();
+      _bindPlayerStreams();
+      if (_playingChannel != null) {
+        _openChannelMedia(_playingChannel!);
+      }
+    }
     if (oldWidget.defaultAspectRatio != widget.defaultAspectRatio) {
       _syncAspectIndex(widget.defaultAspectRatio);
     }
@@ -161,9 +176,9 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     _playerSubs.add(
       widget.player.stream.playing.listen((v) {
         if (!mounted) return;
-        setState(() => _isPlaying = v);
-        if (v) {
-          _reconnectAttempts = 0;
+        if (v) _reconnectAttempts = 0;
+        if (_isPlaying != v) {
+          setState(() => _isPlaying = v);
         }
       }),
     );
@@ -186,17 +201,23 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
     );
     _playerSubs.add(
       widget.player.stream.buffering.listen((v) {
-        if (mounted) setState(() => _isBuffering = v);
+        if (mounted && _isBuffering != v) {
+          setState(() => _isBuffering = v);
+        }
       }),
     );
     _playerSubs.add(
       widget.player.stream.width.listen((v) {
-        if (mounted) setState(() => _videoWidth = v);
+        if (mounted && _videoWidth != v) {
+          setState(() => _videoWidth = v);
+        }
       }),
     );
     _playerSubs.add(
       widget.player.stream.height.listen((v) {
-        if (mounted) setState(() => _videoHeight = v);
+        if (mounted && _videoHeight != v) {
+          setState(() => _videoHeight = v);
+        }
       }),
     );
     _playerSubs.add(
@@ -929,13 +950,15 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
             borderRadius: BorderRadius.circular(_isFullscreen ? 0 : 7),
             child: ColoredBox(
               color: Colors.black,
-              child: Video(
-                key: const ValueKey('persistent_live_video'),
-                controller: widget.videoController,
-                controls: NoVideoControls,
-                pauseUponEnteringBackgroundMode: false,
-                fit: preset.fit,
-                aspectRatio: preset.aspectRatio,
+              child: RepaintBoundary(
+                child: Video(
+                  key: const ValueKey('persistent_live_video'),
+                  controller: widget.videoController,
+                  controls: NoVideoControls,
+                  pauseUponEnteringBackgroundMode: false,
+                  fit: preset.fit,
+                  aspectRatio: preset.aspectRatio,
+                ),
               ),
             ),
           ),
@@ -2407,6 +2430,21 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
                   label: 'Format: ${widget.liveFormat.toUpperCase()}',
                   onPressed: _toggleLiveFormat,
                 ),
+                if (widget.onDecoderModeChanged != null) ...[
+                  const SizedBox(height: 6),
+                  _QuickMenuItem(
+                    icon: Icons.memory_rounded,
+                    label: 'Decoder: ${decoderModeLabel(widget.decoderMode)}',
+                    onPressed: () {
+                      const order = ['hw_plus', 'hw', 'sw'];
+                      final nextIdx =
+                          (order.indexOf(widget.decoderMode) + 1) % order.length;
+                      final nextMode = order[nextIdx];
+                      _showOsd('Decoder: ${decoderModeLabel(nextMode)}');
+                      widget.onDecoderModeChanged?.call(nextMode);
+                    },
+                  ),
+                ],
                 const SizedBox(height: 6),
                 _QuickMenuItem(
                   icon: Icons.view_list_rounded,

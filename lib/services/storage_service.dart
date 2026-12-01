@@ -10,6 +10,7 @@ class StorageService {
   static const String _keyFavorites = 'ringo_star_favorites';
   static const String _keyLiveFormat = 'ringo_star_live_format';
   static const String _keyAspectRatio = 'ringo_star_aspect_ratio';
+  static const String _keyDecoderMode = 'ringo_star_decoder_mode';
 
   static Future<XtreamCredentials?> loadCredentials() async {
     final prefs = await SharedPreferences.getInstance();
@@ -91,5 +92,18 @@ class StorageService {
   static Future<void> saveAspectRatio(String ratio) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyAspectRatio, ratio);
+  }
+
+  /// Mode decoder video: 'hw_plus' (mediacodec_embed), 'hw' (gpu copy), 'sw'.
+  static Future<String> loadDecoderMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final mode = prefs.getString(_keyDecoderMode);
+    if (mode == 'hw_plus' || mode == 'hw' || mode == 'sw') return mode!;
+    return 'hw_plus';
+  }
+
+  static Future<void> saveDecoderMode(String mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyDecoderMode, mode);
   }
 }
