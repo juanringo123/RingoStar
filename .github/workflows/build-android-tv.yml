@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -30,16 +30,32 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Bootstrap Gradle wrapper if missing
+      - name: Sync Android Gradle config with installed Flutter SDK
         run: |
-          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
-            flutter create --platforms=android --org com.ringostar --project-name ringo_star_tv /tmp/flutter_wrapper_gen
-            mkdir -p android/gradle/wrapper
-            cp /tmp/flutter_wrapper_gen/android/gradlew android/gradlew
-            cp /tmp/flutter_wrapper_gen/android/gradlew.bat android/gradlew.bat
-            cp /tmp/flutter_wrapper_gen/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
-            chmod +x android/gradlew
-          fi
+          rm -rf /tmp/flutter_gen
+          flutter create --platforms=android --org com.ringostar --project-name ringo_star_tv /tmp/flutter_gen
+
+          rm -f android/build.gradle android/build.gradle.kts
+          rm -f android/settings.gradle android/settings.gradle.kts
+          rm -f android/app/build.gradle android/app/build.gradle.kts
+
+          mkdir -p android/gradle/wrapper
+          cp /tmp/flutter_gen/android/gradlew android/gradlew
+          cp /tmp/flutter_gen/android/gradlew.bat android/gradlew.bat
+          cp /tmp/flutter_gen/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
+          cp /tmp/flutter_gen/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/gradle-wrapper.properties
+          cp /tmp/flutter_gen/android/gradle.properties android/gradle.properties
+          cp /tmp/flutter_gen/android/build.gradle* android/
+          cp /tmp/flutter_gen/android/settings.gradle* android/
+          cp /tmp/flutter_gen/android/app/build.gradle* android/app/
+
+          sed -i 's/com\.ringostar\.ringo_star_tv/com.ringostar.iptv/g' android/app/build.gradle*
+          chmod +x android/gradlew
+
+          echo "=== gradle-wrapper.properties ==="
+          cat android/gradle/wrapper/gradle-wrapper.properties
+          echo "=== android/app/build.gradle* ==="
+          cat android/app/build.gradle*
 
       - name: Install Flutter dependencies
         run: flutter pub get
