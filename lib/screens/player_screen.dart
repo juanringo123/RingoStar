@@ -785,12 +785,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                     vertical: 10,
                                   ),
                                   color: isFocused
-                                      ? AppTheme.accentGoldBright
-                                      : AppTheme.accentGold,
+                                      ? AppTheme.accentBlueBright
+                                      : AppTheme.accentBlue,
                                   child: const Text(
                                     'Coba Lagi',
                                     style: TextStyle(
-                                      color: AppTheme.background,
+                                      color: Colors.white,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -1270,16 +1270,16 @@ class _ControlButton extends StatelessWidget {
     return TvFocusable(
       focusNode: focusNode,
       autofocus: autofocus,
-      borderRadius: BorderRadius.circular(12),
-      focusScale: 1.06,
+      borderRadius: BorderRadius.circular(7),
+      focusScale: 1.04,
       onPressed: onPressed,
       builder: (_, isFocused) {
         final bg = isPrimary
-            ? (isFocused ? AppTheme.accentGoldBright : AppTheme.accentGold)
+            ? (isFocused ? AppTheme.accentBlueBright : AppTheme.accentBlue)
             : (isFocused
                 ? AppTheme.surfaceHover
-                : AppTheme.surfaceElevated.withAlpha(225));
-        final fg = isPrimary ? AppTheme.background : AppTheme.textPrimary;
+                : AppTheme.surfacePanel.withAlpha(230));
+        final fg = isPrimary ? Colors.white : AppTheme.textPrimary;
 
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

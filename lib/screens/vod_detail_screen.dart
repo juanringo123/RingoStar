@@ -298,42 +298,33 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
                                   children: [
                                     TvFocusable(
                                       autofocus: true,
-                                      borderRadius: BorderRadius.circular(12),
+                                      borderRadius: BorderRadius.circular(7),
+                                      focusBorderColor: AppTheme.focusHighlight,
                                       onPressed: _playMovie,
                                       builder: (context, isFocused) {
                                         return Container(
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 28,
-                                            vertical: 14,
+                                            horizontal: 26,
+                                            vertical: 13,
                                           ),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: isFocused
-                                                  ? [
-                                                      AppTheme.accentGoldBright,
-                                                      AppTheme.accentGold,
-                                                    ]
-                                                  : [
-                                                      AppTheme.accentGold,
-                                                      const Color(0xFFD97706),
-                                                    ],
-                                            ),
-                                          ),
+                                          color: isFocused
+                                              ? AppTheme.accentBlueBright
+                                              : AppTheme.accentBlue,
                                           child: const Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               Icon(
                                                 Icons.play_arrow_rounded,
-                                                color: AppTheme.background,
-                                                size: 26,
+                                                color: Colors.white,
+                                                size: 24,
                                               ),
                                               SizedBox(width: 8),
                                               Text(
                                                 'Putar Film',
                                                 style: TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: AppTheme.background,
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.white,
                                                 ),
                                               ),
                                             ],

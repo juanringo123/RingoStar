@@ -89,46 +89,35 @@ class _SplashScreenState extends State<SplashScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 96,
-              height: 96,
+              width: 84,
+              height: 84,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppTheme.accentGold, AppTheme.accentGoldBright],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppTheme.accentGold.withAlpha(80),
-                    blurRadius: 28,
-                    spreadRadius: 2,
-                  ),
-                ],
+                color: AppTheme.accentBlue,
+                borderRadius: BorderRadius.circular(14),
               ),
               child: const Icon(
                 Icons.star_rounded,
-                color: AppTheme.background,
-                size: 60,
+                color: Colors.white,
+                size: 52,
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 20),
             const Text(
               'Ringo Star',
               style: TextStyle(
-                fontSize: 34,
+                fontSize: 32,
                 fontWeight: FontWeight.w800,
                 color: AppTheme.textPrimary,
-                letterSpacing: 0.6,
+                letterSpacing: 0.4,
               ),
             ),
             const SizedBox(height: 6),
             const Text(
               'Android TV Xtream Codes Player',
               style: TextStyle(
-                fontSize: 15,
-                color: AppTheme.accentCyan,
-                fontWeight: FontWeight.w500,
+                fontSize: 14,
+                color: AppTheme.accentBlueBright,
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 28),

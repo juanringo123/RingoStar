@@ -124,29 +124,21 @@ class _TvTextFieldState extends State<TvTextField> {
       child: GestureDetector(
         onTap: _startEditing,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: isHighlighted
                 ? AppTheme.surfaceElevated
-                : AppTheme.surface,
-            borderRadius: BorderRadius.circular(12),
+                : AppTheme.surfacePanel,
+            borderRadius: BorderRadius.circular(7),
             border: Border.all(
               color: _editing
-                  ? AppTheme.accentCyan
+                  ? AppTheme.accentBlueBright
                   : (_outerFocused
-                      ? AppTheme.focusBorder
+                      ? AppTheme.focusHighlight
                       : AppTheme.borderSubtle),
-              width: isHighlighted ? 2.2 : 1.2,
+              width: isHighlighted ? 2.0 : 1.0,
             ),
-            boxShadow: _outerFocused
-                ? [
-                    BoxShadow(
-                      color: AppTheme.focusBorder.withAlpha(70),
-                      blurRadius: 14,
-                    ),
-                  ]
-                : null,
           ),
           child: Row(
             children: [

@@ -1,11 +1,13 @@
-import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import '../models/xtream_models.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
-import '../widgets/epg_banner.dart';
+import '../widgets/tivimate_catalog_view.dart';
+import '../widgets/tivimate_live_view.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_sidebar.dart';
 import '../widgets/tv_text_field.dart';
@@ -14,8 +16,9 @@ import 'player_screen.dart';
 import 'series_detail_screen.dart';
 import 'vod_detail_screen.dart';
 
-/// Tata letak utama TV Dashboard dengan Sidebar collapsible, panel kategori,
-/// daftar saluran/VOD/Series, EPG singkat, Favorit, dan Pengaturan/Info Akun.
+/// Tata letak utama bergaya TiviMate dengan Navigation Drawer collapsible di kiri,
+/// Live TV 3-Kolom + Preview/Fullscreen, Movies & Series Hero + Carousel, Search Global,
+/// Favorit, dan Pengaturan Akun.
 class DashboardScreen extends StatefulWidget {
   final XtreamService service;
   final XtreamAuthResponse authResponse;
@@ -31,10 +34,14 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  final GlobalKey<TiviMateLiveViewState> _liveViewKey = GlobalKey();
+
   TvNavSection _selectedSection = TvNavSection.liveTv;
-  bool _sidebarExpanded = true;
+  bool _sidebarExpanded = false;
+  bool _isLiveFullscreen = false;
 
   final Map<TvNavSection, FocusNode> _sidebarNodes = {
+    TvNavSection.search: FocusNode(),
     TvNavSection.liveTv: FocusNode(),
     TvNavSection.movies: FocusNode(),
     TvNavSection.series: FocusNode(),
@@ -42,49 +49,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
     TvNavSection.settings: FocusNode(),
   };
 
+  // Shared Player untuk Live TV Preview <-> Fullscreen tanpa reload stream
+  late final Player _livePlayer;
+  late final VideoController _liveVideoController;
+
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
   // Data Live TV
   List<XtreamCategory> _liveCategories = [];
   List<LiveStream> _liveStreams = [];
-  String _selectedLiveCategory = 'all';
   bool _loadingLive = true;
-  LiveStream? _focusedLiveChannel;
-  List<EpgListing> _focusedEpg = [];
-  bool _loadingEpg = false;
-  Timer? _epgDebounce;
+  String? _liveError;
 
   // Data Movies (VOD)
   List<XtreamCategory> _vodCategories = [];
   List<VodStream> _vodStreams = [];
-  String _selectedVodCategory = 'all';
   bool _loadingVod = false;
   bool _vodLoaded = false;
+  String? _vodError;
 
   // Data Series
   List<XtreamCategory> _seriesCategories = [];
   List<SeriesItem> _seriesItems = [];
-  String _selectedSeriesCategory = 'all';
   bool _loadingSeries = false;
   bool _seriesLoaded = false;
+  String? _seriesError;
 
-  // Favorit & Pengaturan
+  // Favorit & Preferensi
   List<FavoriteItem> _favorites = [];
   FavoriteType? _favoriteFilter;
   String _liveFormat = 'ts';
   String _defaultAspectRatio = 'fit';
 
-  String? _loadError;
-
   @override
   void initState() {
     super.initState();
+    _livePlayer = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 32 * 1024 * 1024,
+        title: 'Ringo Star Live',
+      ),
+    );
+    _liveVideoController = VideoController(_livePlayer);
+
     _searchController.addListener(() {
-      if (_searchQuery != _searchController.text.trim()) {
-        setState(() => _searchQuery = _searchController.text.trim().toLowerCase());
+      final q = _searchController.text.trim().toLowerCase();
+      if (_searchQuery != q) {
+        setState(() => _searchQuery = q);
       }
     });
+
     _initDashboard();
   }
 
@@ -92,21 +107,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _favorites = await StorageService.loadFavorites();
     _liveFormat = await StorageService.loadLiveFormat();
     _defaultAspectRatio = await StorageService.loadAspectRatio();
+    if (mounted) setState(() {});
     await _loadLiveData();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _sidebarNodes[TvNavSection.liveTv]?.requestFocus();
-      }
-    });
   }
 
   @override
   void dispose() {
-    _epgDebounce?.cancel();
     _searchController.dispose();
     for (final node in _sidebarNodes.values) {
       node.dispose();
     }
+    _livePlayer.dispose();
     widget.service.dispose();
     super.dispose();
   }
@@ -115,7 +126,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!forceRefresh && _liveStreams.isNotEmpty) return;
     setState(() {
       _loadingLive = true;
-      _loadError = null;
+      _liveError = null;
     });
     try {
       final results = await Future.wait([
@@ -123,28 +134,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.service.getLiveStreams(),
       ]);
       if (!mounted) return;
-      final categories = results[0] as List<XtreamCategory>;
-      final streams = results[1] as List<LiveStream>;
       setState(() {
-        _liveCategories = [
-          const XtreamCategory(categoryId: 'all', categoryName: 'Semua Saluran'),
-          ...categories,
-        ];
-        _liveStreams = streams;
-        _selectedLiveCategory = 'all';
+        _liveCategories = results[0] as List<XtreamCategory>;
+        _liveStreams = results[1] as List<LiveStream>;
         _loadingLive = false;
-        if (streams.isNotEmpty) {
-          _focusedLiveChannel = streams.first;
-        }
       });
-      if (streams.isNotEmpty) {
-        _fetchEpgForChannel(streams.first);
-      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loadingLive = false;
-        _loadError = 'Gagal memuat Live TV: $e';
+        _liveError = 'Gagal memuat Live TV: $e';
       });
     }
   }
@@ -153,7 +152,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!forceRefresh && _vodLoaded) return;
     setState(() {
       _loadingVod = true;
-      _loadError = null;
+      _vodError = null;
     });
     try {
       final results = await Future.wait([
@@ -161,15 +160,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.service.getVodStreams(),
       ]);
       if (!mounted) return;
-      final categories = results[0] as List<XtreamCategory>;
-      final streams = results[1] as List<VodStream>;
       setState(() {
-        _vodCategories = [
-          const XtreamCategory(categoryId: 'all', categoryName: 'Semua Film'),
-          ...categories,
-        ];
-        _vodStreams = streams;
-        _selectedVodCategory = 'all';
+        _vodCategories = results[0] as List<XtreamCategory>;
+        _vodStreams = results[1] as List<VodStream>;
         _loadingVod = false;
         _vodLoaded = true;
       });
@@ -177,7 +170,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       setState(() {
         _loadingVod = false;
-        _loadError = 'Gagal memuat daftar film: $e';
+        _vodError = 'Gagal memuat daftar film: $e';
       });
     }
   }
@@ -186,7 +179,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!forceRefresh && _seriesLoaded) return;
     setState(() {
       _loadingSeries = true;
-      _loadError = null;
+      _seriesError = null;
     });
     try {
       final results = await Future.wait([
@@ -194,15 +187,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.service.getSeries(),
       ]);
       if (!mounted) return;
-      final categories = results[0] as List<XtreamCategory>;
-      final items = results[1] as List<SeriesItem>;
       setState(() {
-        _seriesCategories = [
-          const XtreamCategory(categoryId: 'all', categoryName: 'Semua Series'),
-          ...categories,
-        ];
-        _seriesItems = items;
-        _selectedSeriesCategory = 'all';
+        _seriesCategories = results[0] as List<XtreamCategory>;
+        _seriesItems = results[1] as List<SeriesItem>;
         _loadingSeries = false;
         _seriesLoaded = true;
       });
@@ -210,38 +197,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       setState(() {
         _loadingSeries = false;
-        _loadError = 'Gagal memuat daftar series: $e';
+        _seriesError = 'Gagal memuat daftar series: $e';
       });
     }
   }
 
-  void _fetchEpgForChannel(LiveStream channel) {
-    setState(() => _focusedLiveChannel = channel);
-    _epgDebounce?.cancel();
-    _epgDebounce = Timer(const Duration(milliseconds: 280), () async {
-      if (!mounted) return;
-      setState(() => _loadingEpg = true);
-      final listings = await widget.service.getShortEpg(channel.streamId);
-      if (!mounted || _focusedLiveChannel?.streamId != channel.streamId) return;
-      setState(() {
-        _focusedEpg = listings;
-        _loadingEpg = false;
-      });
-    });
-  }
-
   void _onSelectSection(TvNavSection section) {
     if (_selectedSection == section) return;
-    _searchController.clear();
+
+    // Jeda preview Live TV saat keluar dari tab Live TV agar tidak memakan bandwidth
+    if (_selectedSection == TvNavSection.liveTv &&
+        section != TvNavSection.liveTv) {
+      _livePlayer.pause();
+    } else if (section == TvNavSection.liveTv) {
+      _livePlayer.play();
+    }
+
     setState(() {
       _selectedSection = section;
-      _loadError = null;
+      if (section != TvNavSection.liveTv) {
+        _isLiveFullscreen = false;
+      }
     });
+
     if (section == TvNavSection.liveTv) {
       _loadLiveData();
     } else if (section == TvNavSection.movies) {
       _loadVodData();
     } else if (section == TvNavSection.series) {
+      _loadSeriesData();
+    } else if (section == TvNavSection.search) {
+      _loadLiveData();
+      _loadVodData();
       _loadSeriesData();
     } else if (section == TvNavSection.favorites) {
       StorageService.loadFavorites().then((list) {
@@ -251,7 +238,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   bool _isFavoriteItem(FavoriteType type, int id) {
-    return _favorites.any((e) => e.uniqueKey == '${type.name}_$id');
+    return _favorites.any((e) => e.type == type && e.id == id);
   }
 
   Future<void> _toggleFavorite(FavoriteItem item) async {
@@ -259,8 +246,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) setState(() => _favorites = updated);
   }
 
-  void _openLivePlayer(List<LiveStream> playlist, int index) {
-    final ch = playlist[index];
+  void _openLivePlayerFromSearch(LiveStream ch) {
+    _livePlayer.pause();
+    final idx = _liveStreams.indexWhere((e) => e.streamId == ch.streamId);
+    final playlist = idx >= 0 ? _liveStreams : [ch];
+    final safeIdx = idx >= 0 ? idx : 0;
     final url = widget.service.buildLiveUrl(
       ch.streamId,
       extension: _liveFormat,
@@ -276,24 +266,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           streamUrl: url,
           artworkUrl: ch.streamIcon,
           liveChannels: playlist,
-          initialIndex: index,
+          initialIndex: safeIdx,
           initialLiveFormat: _liveFormat,
         ),
       ),
     )
         .then((_) async {
       final favs = await StorageService.loadFavorites();
-      final fmt = await StorageService.loadLiveFormat();
-      if (mounted) {
-        setState(() {
-          _favorites = favs;
-          _liveFormat = fmt;
-        });
-      }
+      if (mounted) setState(() => _favorites = favs);
     });
   }
 
   void _openVodDetail(VodStream vod) {
+    _livePlayer.pause();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => VodDetailScreen(
@@ -309,6 +294,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _openSeriesDetail(SeriesItem series) {
+    _livePlayer.pause();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SeriesDetailScreen(
@@ -334,20 +320,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         actions: [
           TvFocusable(
             autofocus: true,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(7),
             onPressed: () => Navigator.of(ctx).pop(false),
             builder: (_, isFocused) => Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              color: isFocused ? AppTheme.surfaceHover : AppTheme.surface,
+              color: isFocused ? AppTheme.accentBlue : AppTheme.surface,
               child: const Text('Batal'),
             ),
           ),
           TvFocusable(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(7),
             onPressed: () => Navigator.of(ctx).pop(true),
             builder: (_, isFocused) => Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              color: isFocused ? AppTheme.danger : AppTheme.danger.withAlpha(200),
+              color: isFocused ? AppTheme.danger : AppTheme.danger.withAlpha(190),
               child: const Text(
                 'Logout',
                 style: TextStyle(
@@ -362,6 +348,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
 
     if (confirmed == true) {
+      await _livePlayer.stop();
       await StorageService.clearCredentials();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -371,106 +358,327 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  List<LiveStream> get _filteredLiveStreams {
-    return _liveStreams.where((item) {
-      final matchesCat = _selectedLiveCategory == 'all' ||
-          item.categoryId == _selectedLiveCategory;
-      final matchesSearch = _searchQuery.isEmpty ||
-          item.name.toLowerCase().contains(_searchQuery);
-      return matchesCat && matchesSearch;
-    }).toList();
-  }
-
-  List<VodStream> get _filteredVodStreams {
-    return _vodStreams.where((item) {
-      final matchesCat = _selectedVodCategory == 'all' ||
-          item.categoryId == _selectedVodCategory;
-      final matchesSearch = _searchQuery.isEmpty ||
-          item.name.toLowerCase().contains(_searchQuery);
-      return matchesCat && matchesSearch;
-    }).toList();
-  }
-
-  List<SeriesItem> get _filteredSeriesItems {
-    return _seriesItems.where((item) {
-      final matchesCat = _selectedSeriesCategory == 'all' ||
-          item.categoryId == _selectedSeriesCategory;
-      final matchesSearch = _searchQuery.isEmpty ||
-          item.name.toLowerCase().contains(_searchQuery);
-      return matchesCat && matchesSearch;
-    }).toList();
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: SafeArea(
-        child: Row(
-          children: [
-            TvSidebar(
-              selectedSection: _selectedSection,
-              isExpanded: _sidebarExpanded,
-              onSidebarFocusChanged: (hasFocus) {
-                if (_sidebarExpanded != hasFocus) {
-                  setState(() => _sidebarExpanded = hasFocus);
-                }
-              },
-              onSelectSection: _onSelectSection,
-              username: widget.authResponse.userInfo.username,
-              itemFocusNodes: _sidebarNodes,
-            ),
-            Expanded(
-              child: FocusTraversalGroup(
-                policy: OrderedTraversalPolicy(),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 22, 16),
-                  child: _buildSectionContent(),
+    return PopScope(
+      canPop: !_isLiveFullscreen,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _isLiveFullscreen) {
+          _liveViewKey.currentState?.handleSystemBack();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppTheme.background,
+        body: SafeArea(
+          top: !_isLiveFullscreen,
+          bottom: !_isLiveFullscreen,
+          left: !_isLiveFullscreen,
+          right: !_isLiveFullscreen,
+          child: Row(
+            children: [
+              if (!_isLiveFullscreen)
+                TvSidebar(
+                  selectedSection: _selectedSection,
+                  isExpanded: _sidebarExpanded,
+                  onSidebarFocusChanged: (hasFocus) {
+                    if (_sidebarExpanded != hasFocus) {
+                      setState(() => _sidebarExpanded = hasFocus);
+                    }
+                  },
+                  onSelectSection: _onSelectSection,
+                  userInfo: widget.authResponse.userInfo,
+                  itemFocusNodes: _sidebarNodes,
+                ),
+              Expanded(
+                child: FocusTraversalGroup(
+                  policy: OrderedTraversalPolicy(),
+                  child: _buildMainContent(),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildSectionContent() {
+  Widget _buildMainContent() {
     switch (_selectedSection) {
       case TvNavSection.liveTv:
-        return _buildLiveTvView();
+        return TiviMateLiveView(
+          key: _liveViewKey,
+          service: widget.service,
+          player: _livePlayer,
+          videoController: _liveVideoController,
+          categories: _liveCategories,
+          streams: _liveStreams,
+          favorites: _favorites,
+          liveFormat: _liveFormat,
+          defaultAspectRatio: _defaultAspectRatio,
+          isLoading: _loadingLive,
+          loadError: _liveError,
+          onRetry: () => _loadLiveData(forceRefresh: true),
+          onFavoritesChanged: (updated) {
+            if (mounted) setState(() => _favorites = updated);
+          },
+          onLiveFormatChanged: (fmt) {
+            if (mounted) setState(() => _liveFormat = fmt);
+          },
+          onAspectRatioChanged: (ratio) {
+            if (mounted) setState(() => _defaultAspectRatio = ratio);
+          },
+          onFullscreenChanged: (isFs) {
+            if (mounted) setState(() => _isLiveFullscreen = isFs);
+          },
+        );
+
       case TvNavSection.movies:
-        return _buildMoviesView();
+        return TiviMateCatalogView(
+          service: widget.service,
+          mode: CatalogMediaMode.movies,
+          categories: _vodCategories,
+          vodStreams: _vodStreams,
+          favorites: _favorites,
+          isLoading: _loadingVod,
+          loadError: _vodError,
+          onRetry: () => _loadVodData(forceRefresh: true),
+          onOpenVod: _openVodDetail,
+          onOpenSeries: _openSeriesDetail,
+        );
+
       case TvNavSection.series:
-        return _buildSeriesView();
+        return TiviMateCatalogView(
+          service: widget.service,
+          mode: CatalogMediaMode.series,
+          categories: _seriesCategories,
+          seriesItems: _seriesItems,
+          favorites: _favorites,
+          isLoading: _loadingSeries,
+          loadError: _seriesError,
+          onRetry: () => _loadSeriesData(forceRefresh: true),
+          onOpenVod: _openVodDetail,
+          onOpenSeries: _openSeriesDetail,
+        );
+
+      case TvNavSection.search:
+        return _buildGlobalSearchView();
+
       case TvNavSection.favorites:
         return _buildFavoritesView();
+
       case TvNavSection.settings:
         return _buildSettingsView();
     }
   }
 
-  Widget _buildHeaderSearchBar({
-    required String title,
-    required String subtitle,
-    required VoidCallback onRefresh,
-  }) {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  // ===========================================================================
+  // GLOBAL SEARCH (LIVE TV + MOVIES + SERIES)
+  // ===========================================================================
+  Widget _buildGlobalSearchView() {
+    final q = _searchQuery;
+    final liveMatches = q.isEmpty
+        ? <LiveStream>[]
+        : _liveStreams
+            .where((e) => e.name.toLowerCase().contains(q))
+            .take(18)
+            .toList();
+    final vodMatches = q.isEmpty
+        ? <VodStream>[]
+        : _vodStreams
+            .where((e) => e.name.toLowerCase().contains(q))
+            .take(18)
+            .toList();
+    final seriesMatches = q.isEmpty
+        ? <SeriesItem>[]
+        : _seriesItems
+            .where((e) => e.name.toLowerCase().contains(q))
+            .take(18)
+            .toList();
+
+    return Padding(
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Pencarian Global',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: 520,
+            child: TvTextField(
+              controller: _searchController,
+              autofocus: true,
+              label: 'Cari Saluran, Film, atau Series',
+              hint: 'Ketik kata kunci pencarian...',
+              icon: Icons.search_rounded,
+              textInputAction: TextInputAction.search,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Expanded(
+            child: q.isEmpty
+                ? const Center(
+                    child: Text(
+                      'Tekan OK pada kotak pencarian di atas untuk mencari saluran Live TV, Movies, atau Series.',
+                      style: TextStyle(color: AppTheme.textSecondary, fontSize: 14),
+                    ),
+                  )
+                : (liveMatches.isEmpty &&
+                        vodMatches.isEmpty &&
+                        seriesMatches.isEmpty)
+                    ? Center(
+                        child: Text(
+                          'Tidak ada hasil untuk "$q".',
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 14,
+                          ),
+                        ),
+                      )
+                    : ListView(
+                        children: [
+                          if (liveMatches.isNotEmpty) ...[
+                            _SearchSectionTitle(
+                              'Live TV (${liveMatches.length})',
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: liveMatches.map((ch) {
+                                return SizedBox(
+                                  width: 245,
+                                  child: TvFocusable(
+                                    borderRadius: BorderRadius.circular(7),
+                                    focusBorderColor: AppTheme.focusHighlight,
+                                    onPressed: () =>
+                                        _openLivePlayerFromSearch(ch),
+                                    builder: (_, isFocused) => Container(
+                                      padding: const EdgeInsets.all(10),
+                                      color: isFocused
+                                          ? AppTheme.accentBlue
+                                          : AppTheme.surfacePanel,
+                                      child: Row(
+                                        children: [
+                                          SizedBox(
+                                            width: 34,
+                                            height: 34,
+                                            child: ch.streamIcon.isNotEmpty
+                                                ? CachedNetworkImage(
+                                                    imageUrl: ch.streamIcon,
+                                                    fit: BoxFit.contain,
+                                                    errorWidget: (_, __, ___) =>
+                                                        const Icon(
+                                                      Icons.live_tv_rounded,
+                                                      size: 20,
+                                                    ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.live_tv_rounded,
+                                                    size: 20,
+                                                  ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              ch.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: isFocused
+                                                    ? Colors.white
+                                                    : AppTheme.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 20),
+                          ],
+                          if (vodMatches.isNotEmpty) ...[
+                            _SearchSectionTitle(
+                              'Movies (${vodMatches.length})',
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 12,
+                              children: vodMatches.map((vod) {
+                                return _SearchPosterTile(
+                                  title: vod.name,
+                                  imageUrl: vod.streamIcon,
+                                  fallbackIcon: Icons.movie_rounded,
+                                  onPressed: () => _openVodDetail(vod),
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 20),
+                          ],
+                          if (seriesMatches.isNotEmpty) ...[
+                            _SearchSectionTitle(
+                              'Series (${seriesMatches.length})',
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 12,
+                              children: seriesMatches.map((s) {
+                                return _SearchPosterTile(
+                                  title: s.name,
+                                  imageUrl: s.cover,
+                                  fallbackIcon: Icons.tv_rounded,
+                                  onPressed: () => _openSeriesDetail(s),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ],
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // FAVORITES
+  // ===========================================================================
+  Widget _buildFavoritesView() {
+    final filtered = _favorites.where((fav) {
+      return _favoriteFilter == null || fav.type == _favoriteFilter;
+    }).toList();
+
+    return Padding(
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
+              const Text(
+                'Favorites',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
                   color: AppTheme.textPrimary,
                 ),
               ),
+              const SizedBox(width: 12),
               Text(
-                subtitle,
+                '(${filtered.length} item)',
                 style: const TextStyle(
                   fontSize: 13,
                   color: AppTheme.textSecondary,
@@ -478,546 +686,159 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-        ),
-        SizedBox(
-          width: 310,
-          child: TvTextField(
-            controller: _searchController,
-            label: 'Cari',
-            hint: 'Ketik judul atau saluran...',
-            icon: Icons.search_rounded,
-            textInputAction: TextInputAction.search,
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _FilterChipButton(
+                label: 'Semua',
+                selected: _favoriteFilter == null,
+                onPressed: () => setState(() => _favoriteFilter = null),
+              ),
+              const SizedBox(width: 8),
+              _FilterChipButton(
+                label: 'Live TV',
+                selected: _favoriteFilter == FavoriteType.live,
+                onPressed: () =>
+                    setState(() => _favoriteFilter = FavoriteType.live),
+              ),
+              const SizedBox(width: 8),
+              _FilterChipButton(
+                label: 'Movies',
+                selected: _favoriteFilter == FavoriteType.vod,
+                onPressed: () =>
+                    setState(() => _favoriteFilter = FavoriteType.vod),
+              ),
+              const SizedBox(width: 8),
+              _FilterChipButton(
+                label: 'Series',
+                selected: _favoriteFilter == FavoriteType.series,
+                onPressed: () =>
+                    setState(() => _favoriteFilter = FavoriteType.series),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(width: 12),
-        TvFocusable(
-          borderRadius: BorderRadius.circular(12),
-          onPressed: onRefresh,
-          builder: (_, isFocused) => Container(
-            height: 54,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            color: isFocused ? AppTheme.surfaceHover : AppTheme.surface,
-            child: const Icon(
-              Icons.refresh_rounded,
-              color: AppTheme.accentGoldBright,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCategoryList({
-    required List<XtreamCategory> categories,
-    required String selectedId,
-    required ValueChanged<String> onSelect,
-  }) {
-    return Container(
-      width: 225,
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.borderSubtle),
-      ),
-      child: FocusTraversalGroup(
-        policy: OrderedTraversalPolicy(),
-        child: ListView.separated(
-          padding: const EdgeInsets.all(10),
-          itemCount: categories.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 6),
-          itemBuilder: (context, index) {
-            final cat = categories[index];
-            final isSelected = cat.categoryId == selectedId;
-            return TvFocusable(
-              borderRadius: BorderRadius.circular(10),
-              focusScale: 1.02,
-              onPressed: () => onSelect(cat.categoryId),
-              builder: (_, isFocused) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 11,
-                  ),
-                  color: isSelected
-                      ? AppTheme.accentGold.withAlpha(42)
-                      : (isFocused ? AppTheme.surfaceHover : Colors.transparent),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          cat.categoryName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: isSelected || isFocused
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: isSelected
-                                ? AppTheme.accentGoldBright
-                                : AppTheme.textPrimary,
-                          ),
-                        ),
+          const SizedBox(height: 16),
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(
+                    child: Text(
+                      'Belum ada favorit. Tekan lama OK pada saluran Live TV atau tambahkan dari detail film/series.',
+                      style: TextStyle(
+                        color: AppTheme.textSecondary,
+                        fontSize: 14,
                       ),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLiveTvView() {
-    final channels = _filteredLiveStreams;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildHeaderSearchBar(
-          title: 'Live TV',
-          subtitle: '${channels.length} saluran tersedia  •  Format: ${_liveFormat.toUpperCase()}',
-          onRefresh: () => _loadLiveData(forceRefresh: true),
-        ),
-        const SizedBox(height: 14),
-        EpgBanner(
-          channel: _focusedLiveChannel,
-          listings: _focusedEpg,
-          isLoading: _loadingEpg,
-        ),
-        const SizedBox(height: 14),
-        Expanded(
-          child: _loadingLive
-              ? const Center(
-                  child: CircularProgressIndicator(color: AppTheme.accentGold),
-                )
-              : _loadError != null
-                  ? _buildErrorState(_loadError!, () => _loadLiveData(forceRefresh: true))
-                  : Row(
-                      children: [
-                        _buildCategoryList(
-                          categories: _liveCategories,
-                          selectedId: _selectedLiveCategory,
-                          onSelect: (id) {
-                            setState(() => _selectedLiveCategory = id);
-                          },
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: channels.isEmpty
-                              ? _buildEmptyState('Tidak ada saluran di kategori ini.')
-                              : FocusTraversalGroup(
-                                  policy: OrderedTraversalPolicy(),
-                                  child: GridView.builder(
-                                    gridDelegate:
-                                        const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 3,
-                                      mainAxisSpacing: 12,
-                                      crossAxisSpacing: 12,
-                                      childAspectRatio: 2.55,
-                                    ),
-                                    itemCount: channels.length,
-                                    itemBuilder: (context, index) {
-                                      final ch = channels[index];
-                                      final isFav = _isFavoriteItem(
-                                        FavoriteType.live,
-                                        ch.streamId,
-                                      );
-                                      return TvFocusable(
-                                        borderRadius: BorderRadius.circular(12),
-                                        focusScale: 1.03,
-                                        onFocus: () => _fetchEpgForChannel(ch),
-                                        onPressed: () =>
-                                            _openLivePlayer(channels, index),
-                                        builder: (_, isFocused) {
-                                          return Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 10,
-                                            ),
-                                            color: isFocused
-                                                ? AppTheme.surfaceElevated
-                                                : AppTheme.surface,
-                                            child: Row(
-                                              children: [
-                                                Container(
-                                                  width: 48,
-                                                  height: 48,
-                                                  padding: const EdgeInsets.all(4),
-                                                  decoration: BoxDecoration(
-                                                    color: AppTheme.background,
-                                                    borderRadius:
-                                                        BorderRadius.circular(8),
-                                                  ),
-                                                  child: ch.streamIcon.isNotEmpty
-                                                      ? CachedNetworkImage(
-                                                          imageUrl: ch.streamIcon,
-                                                          fit: BoxFit.contain,
-                                                          errorWidget: (_, __, ___) =>
-                                                              const Icon(
-                                                            Icons.tv_rounded,
-                                                            color: AppTheme.textMuted,
-                                                          ),
-                                                        )
-                                                      : const Icon(
-                                                          Icons.tv_rounded,
-                                                          color: AppTheme.textMuted,
-                                                        ),
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Column(
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment.center,
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment.start,
-                                                    children: [
-                                                      Text(
-                                                        ch.name,
-                                                        maxLines: 2,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 13.5,
-                                                          fontWeight: isFocused
-                                                              ? FontWeight.w700
-                                                              : FontWeight.w600,
-                                                          color: AppTheme.textPrimary,
-                                                        ),
-                                                      ),
-                                                      if (ch.num > 0)
-                                                        Text(
-                                                          'CH ${ch.num}',
-                                                          style: const TextStyle(
-                                                            fontSize: 11,
-                                                            color:
-                                                                AppTheme.accentCyan,
-                                                          ),
-                                                        ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                if (isFav)
+                    ),
+                  )
+                : GridView.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 4,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: 1.7,
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final fav = filtered[index];
+                      return TvFocusable(
+                        autofocus: index == 0,
+                        borderRadius: BorderRadius.circular(7),
+                        focusBorderColor: AppTheme.focusHighlight,
+                        onPressed: () => _openFavoriteItem(fav),
+                        onLongPress: () => _toggleFavorite(fav),
+                        builder: (_, isFocused) {
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            color: isFocused
+                                ? AppTheme.accentBlue
+                                : AppTheme.surfacePanel,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.background,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: fav.imageUrl.isNotEmpty
+                                          ? CachedNetworkImage(
+                                              imageUrl: fav.imageUrl,
+                                              fit: BoxFit.cover,
+                                              errorWidget: (_, __, ___) =>
                                                   const Icon(
-                                                    Icons.star_rounded,
-                                                    color: AppTheme
-                                                        .accentGoldBright,
-                                                    size: 18,
-                                                  ),
-                                              ],
-                                            ),
-                                          );
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMoviesView() {
-    final movies = _filteredVodStreams;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildHeaderSearchBar(
-          title: 'Movies (VOD)',
-          subtitle: '${movies.length} film tersedia',
-          onRefresh: () => _loadVodData(forceRefresh: true),
-        ),
-        const SizedBox(height: 14),
-        Expanded(
-          child: _loadingVod
-              ? const Center(
-                  child: CircularProgressIndicator(color: AppTheme.accentGold),
-                )
-              : _loadError != null
-                  ? _buildErrorState(_loadError!, () => _loadVodData(forceRefresh: true))
-                  : Row(
-                      children: [
-                        _buildCategoryList(
-                          categories: _vodCategories,
-                          selectedId: _selectedVodCategory,
-                          onSelect: (id) {
-                            setState(() => _selectedVodCategory = id);
-                          },
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: movies.isEmpty
-                              ? _buildEmptyState('Tidak ada film di kategori ini.')
-                              : FocusTraversalGroup(
-                                  policy: OrderedTraversalPolicy(),
-                                  child: GridView.builder(
-                                    gridDelegate:
-                                        const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 5,
-                                      mainAxisSpacing: 14,
-                                      crossAxisSpacing: 14,
-                                      childAspectRatio: 0.64,
-                                    ),
-                                    itemCount: movies.length,
-                                    itemBuilder: (context, index) {
-                                      final vod = movies[index];
-                                      final isFav = _isFavoriteItem(
-                                        FavoriteType.vod,
-                                        vod.streamId,
-                                      );
-                                      return _PosterCard(
-                                        title: vod.name,
-                                        imageUrl: vod.streamIcon,
-                                        rating: vod.rating,
-                                        badge: vod.containerExtension.toUpperCase(),
-                                        isFavorite: isFav,
-                                        fallbackIcon: Icons.movie_rounded,
-                                        onPressed: () => _openVodDetail(vod),
-                                      );
-                                    },
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSeriesView() {
-    final list = _filteredSeriesItems;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildHeaderSearchBar(
-          title: 'Series',
-          subtitle: '${list.length} serial tersedia',
-          onRefresh: () => _loadSeriesData(forceRefresh: true),
-        ),
-        const SizedBox(height: 14),
-        Expanded(
-          child: _loadingSeries
-              ? const Center(
-                  child: CircularProgressIndicator(color: AppTheme.accentGold),
-                )
-              : _loadError != null
-                  ? _buildErrorState(
-                      _loadError!,
-                      () => _loadSeriesData(forceRefresh: true),
-                    )
-                  : Row(
-                      children: [
-                        _buildCategoryList(
-                          categories: _seriesCategories,
-                          selectedId: _selectedSeriesCategory,
-                          onSelect: (id) {
-                            setState(() => _selectedSeriesCategory = id);
-                          },
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: list.isEmpty
-                              ? _buildEmptyState('Tidak ada serial di kategori ini.')
-                              : FocusTraversalGroup(
-                                  policy: OrderedTraversalPolicy(),
-                                  child: GridView.builder(
-                                    gridDelegate:
-                                        const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 5,
-                                      mainAxisSpacing: 14,
-                                      crossAxisSpacing: 14,
-                                      childAspectRatio: 0.64,
-                                    ),
-                                    itemCount: list.length,
-                                    itemBuilder: (context, index) {
-                                      final item = list[index];
-                                      final isFav = _isFavoriteItem(
-                                        FavoriteType.series,
-                                        item.seriesId,
-                                      );
-                                      return _PosterCard(
-                                        title: item.name,
-                                        imageUrl: item.cover,
-                                        rating: item.rating,
-                                        badge: 'SERIES',
-                                        isFavorite: isFav,
-                                        fallbackIcon: Icons.tv_rounded,
-                                        onPressed: () => _openSeriesDetail(item),
-                                      );
-                                    },
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFavoritesView() {
-    final filtered = _favorites.where((fav) {
-      final typeOk = _favoriteFilter == null || fav.type == _favoriteFilter;
-      final searchOk = _searchQuery.isEmpty ||
-          fav.title.toLowerCase().contains(_searchQuery);
-      return typeOk && searchOk;
-    }).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildHeaderSearchBar(
-          title: 'Favorit',
-          subtitle: '${filtered.length} item tersimpan',
-          onRefresh: () async {
-            final list = await StorageService.loadFavorites();
-            if (mounted) setState(() => _favorites = list);
-          },
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            _FilterChipButton(
-              label: 'Semua',
-              selected: _favoriteFilter == null,
-              onPressed: () => setState(() => _favoriteFilter = null),
-            ),
-            const SizedBox(width: 10),
-            _FilterChipButton(
-              label: 'Live TV',
-              selected: _favoriteFilter == FavoriteType.live,
-              onPressed: () =>
-                  setState(() => _favoriteFilter = FavoriteType.live),
-            ),
-            const SizedBox(width: 10),
-            _FilterChipButton(
-              label: 'Movies',
-              selected: _favoriteFilter == FavoriteType.vod,
-              onPressed: () =>
-                  setState(() => _favoriteFilter = FavoriteType.vod),
-            ),
-            const SizedBox(width: 10),
-            _FilterChipButton(
-              label: 'Series',
-              selected: _favoriteFilter == FavoriteType.series,
-              onPressed: () =>
-                  setState(() => _favoriteFilter = FavoriteType.series),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Expanded(
-          child: filtered.isEmpty
-              ? _buildEmptyState(
-                  'Belum ada favorit. Tambahkan dari detail film/series atau saat menonton di player.',
-                )
-              : GridView.builder(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4,
-                    mainAxisSpacing: 14,
-                    crossAxisSpacing: 14,
-                    childAspectRatio: 1.55,
-                  ),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final fav = filtered[index];
-                    return TvFocusable(
-                      borderRadius: BorderRadius.circular(14),
-                      onPressed: () => _openFavoriteItem(fav),
-                      builder: (_, isFocused) {
-                        return Container(
-                          padding: const EdgeInsets.all(14),
-                          color: isFocused
-                              ? AppTheme.surfaceElevated
-                              : AppTheme.surface,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 48,
-                                    height: 48,
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.background,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: fav.imageUrl.isNotEmpty
-                                        ? CachedNetworkImage(
-                                            imageUrl: fav.imageUrl,
-                                            fit: BoxFit.cover,
-                                            errorWidget: (_, __, ___) =>
-                                                const Icon(
+                                                Icons.star_rounded,
+                                                color: AppTheme.warning,
+                                              ),
+                                            )
+                                          : const Icon(
                                               Icons.star_rounded,
-                                              color: AppTheme.accentGold,
+                                              color: AppTheme.warning,
                                             ),
-                                          )
-                                        : const Icon(
-                                            Icons.star_rounded,
-                                            color: AppTheme.accentGold,
-                                          ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.accentGold.withAlpha(35),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      fav.type.name.toUpperCase(),
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppTheme.accentGoldBright,
+                                    const SizedBox(width: 10),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isFocused
+                                            ? Colors.white.withAlpha(45)
+                                            : AppTheme.surfaceElevated,
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        fav.type.name.toUpperCase(),
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const Spacer(),
-                                  ExcludeFocus(
-                                    child: IconButton(
-                                      onPressed: () => _toggleFavorite(fav),
-                                      icon: const Icon(
-                                        Icons.delete_outline_rounded,
-                                        color: AppTheme.textSecondary,
-                                        size: 20,
+                                    const Spacer(),
+                                    ExcludeFocus(
+                                      child: IconButton(
+                                        onPressed: () => _toggleFavorite(fav),
+                                        icon: Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 18,
+                                          color: isFocused
+                                              ? Colors.white
+                                              : AppTheme.textSecondary,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const Spacer(),
-                              Text(
-                                fav.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.textPrimary,
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-        ),
-      ],
+                                const Spacer(),
+                                Text(
+                                  fav.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isFocused
+                                        ? Colors.white
+                                        : AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1025,85 +846,87 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (fav.type == FavoriteType.live) {
       final matchIdx = _liveStreams.indexWhere((e) => e.streamId == fav.id);
       if (matchIdx >= 0) {
-        _openLivePlayer(_liveStreams, matchIdx);
+        _openLivePlayerFromSearch(_liveStreams[matchIdx]);
       } else {
-        final fallback = LiveStream(
+        _openLivePlayerFromSearch(
+          LiveStream(
+            num: 0,
+            name: fav.title,
+            streamId: fav.id,
+            streamIcon: fav.imageUrl,
+            epgChannelId: '',
+            categoryId: fav.categoryId,
+            tvArchive: 0,
+          ),
+        );
+      }
+    } else if (fav.type == FavoriteType.vod) {
+      _openVodDetail(
+        VodStream(
           num: 0,
           name: fav.title,
           streamId: fav.id,
           streamIcon: fav.imageUrl,
-          epgChannelId: '',
+          rating: '',
+          rating5Based: 0,
           categoryId: fav.categoryId,
-          tvArchive: 0,
-        );
-        _openLivePlayer([fallback], 0);
-      }
-    } else if (fav.type == FavoriteType.vod) {
-      final vod = VodStream(
-        num: 0,
-        name: fav.title,
-        streamId: fav.id,
-        streamIcon: fav.imageUrl,
-        rating: '',
-        rating5Based: 0,
-        categoryId: fav.categoryId,
-        containerExtension:
-            fav.extraExtension.isNotEmpty ? fav.extraExtension : 'mp4',
-        added: '',
+          containerExtension:
+              fav.extraExtension.isNotEmpty ? fav.extraExtension : 'mp4',
+          added: '',
+        ),
       );
-      _openVodDetail(vod);
     } else {
-      final series = SeriesItem(
-        num: 0,
-        name: fav.title,
-        seriesId: fav.id,
-        cover: fav.imageUrl,
-        plot: '',
-        cast: '',
-        director: '',
-        genre: '',
-        releaseDate: '',
-        rating: '',
-        rating5Based: 0,
-        categoryId: fav.categoryId,
+      _openSeriesDetail(
+        SeriesItem(
+          num: 0,
+          name: fav.title,
+          seriesId: fav.id,
+          cover: fav.imageUrl,
+          plot: '',
+          cast: '',
+          director: '',
+          genre: '',
+          releaseDate: '',
+          rating: '',
+          rating5Based: 0,
+          categoryId: fav.categoryId,
+        ),
       );
-      _openSeriesDetail(series);
     }
   }
 
+  // ===========================================================================
+  // SETTINGS & ACCOUNT INFO
+  // ===========================================================================
   Widget _buildSettingsView() {
     final user = widget.authResponse.userInfo;
     final server = widget.authResponse.serverInfo;
 
     return SingleChildScrollView(
+      padding: const EdgeInsets.all(22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Pengaturan & Info Akun',
+            'Settings & Info Akun',
             style: TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
               color: AppTheme.textPrimary,
             ),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'Informasi langganan Xtream Codes, preferensi pemutar video, dan manajemen sesi.',
-            style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
-          ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Kartu Informasi Akun Xtream
+              // Informasi Akun Xtream
               Expanded(
                 flex: 6,
                 child: Container(
-                  padding: const EdgeInsets.all(22),
+                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius: BorderRadius.circular(16),
+                    color: AppTheme.surfacePanel,
+                    borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: AppTheme.borderSubtle),
                   ),
                   child: Column(
@@ -1113,14 +936,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         children: [
                           const Icon(
                             Icons.account_circle_rounded,
-                            color: AppTheme.accentGoldBright,
-                            size: 28,
+                            color: AppTheme.accentBlueBright,
+                            size: 24,
                           ),
                           const SizedBox(width: 10),
                           const Text(
-                            'Status Akun Xtream Codes',
+                            'Akun Xtream Codes',
                             style: TextStyle(
-                              fontSize: 18,
+                              fontSize: 16,
                               fontWeight: FontWeight.w700,
                               color: AppTheme.textPrimary,
                             ),
@@ -1128,14 +951,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           const Spacer(),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
+                              horizontal: 8,
+                              vertical: 3,
                             ),
                             decoration: BoxDecoration(
                               color: user.isActive
-                                  ? AppTheme.success.withAlpha(40)
-                                  : AppTheme.danger.withAlpha(40),
-                              borderRadius: BorderRadius.circular(8),
+                                  ? AppTheme.success.withAlpha(35)
+                                  : AppTheme.danger.withAlpha(35),
+                              borderRadius: BorderRadius.circular(5),
                               border: Border.all(
                                 color: user.isActive
                                     ? AppTheme.success
@@ -1145,8 +968,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             child: Text(
                               user.status.toUpperCase(),
                               style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
                                 color: user.isActive
                                     ? AppTheme.success
                                     : AppTheme.danger,
@@ -1155,7 +978,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ],
                       ),
-                      const Divider(height: 28),
+                      const Divider(height: 24),
                       _InfoRow('Username', user.username),
                       _InfoRow(
                         'Masa Aktif (exp_date)',
@@ -1167,53 +990,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                       _InfoRow('Tanggal Dibuat', user.formattedCreatedAt),
                       _InfoRow(
-                        'Jenis Akun',
-                        user.isTrial ? 'Trial' : 'Reguler / Premium',
-                      ),
-                      _InfoRow(
                         'Server URL',
                         widget.service.credentials.normalizedUrl,
                       ),
                       _InfoRow('Zona Waktu Server', server.timezone),
-                      if (user.allowedOutputFormats.isNotEmpty)
-                        _InfoRow(
-                          'Format Didukung',
-                          user.allowedOutputFormats.join(', ').toUpperCase(),
-                        ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(width: 18),
-              // Panel Preferensi & Logout
+              const SizedBox(width: 16),
+              // Preferensi & Logout
               Expanded(
                 flex: 5,
                 child: Column(
                   children: [
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.all(22),
+                      padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(16),
+                        color: AppTheme.surfacePanel,
+                        borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: AppTheme.borderSubtle),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Preferensi Video Player',
+                            'Preferensi Pemutar',
                             style: TextStyle(
-                              fontSize: 18,
+                              fontSize: 16,
                               fontWeight: FontWeight.w700,
                               color: AppTheme.textPrimary,
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 12),
                           const Text(
-                            'Format Stream Live TV Default',
+                            'Format Stream Live TV',
                             style: TextStyle(
-                              fontSize: 13,
+                              fontSize: 12.5,
                               color: AppTheme.textSecondary,
                             ),
                           ),
@@ -1222,57 +1036,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             children: [
                               Expanded(
                                 child: TvFocusable(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(7),
                                   onPressed: () async {
                                     await StorageService.saveLiveFormat('ts');
                                     setState(() => _liveFormat = 'ts');
                                   },
                                   builder: (_, isFocused) => Container(
                                     padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
+                                      vertical: 10,
                                     ),
                                     alignment: Alignment.center,
                                     color: _liveFormat == 'ts'
-                                        ? AppTheme.accentGold
+                                        ? AppTheme.accentBlue
                                         : (isFocused
                                             ? AppTheme.surfaceHover
                                             : AppTheme.surfaceElevated),
                                     child: Text(
                                       'MPEG-TS (.ts)',
                                       style: TextStyle(
+                                        fontSize: 13,
                                         fontWeight: FontWeight.w700,
                                         color: _liveFormat == 'ts'
-                                            ? AppTheme.background
+                                            ? Colors.white
                                             : AppTheme.textPrimary,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 8),
                               Expanded(
                                 child: TvFocusable(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(7),
                                   onPressed: () async {
                                     await StorageService.saveLiveFormat('m3u8');
                                     setState(() => _liveFormat = 'm3u8');
                                   },
                                   builder: (_, isFocused) => Container(
                                     padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
+                                      vertical: 10,
                                     ),
                                     alignment: Alignment.center,
                                     color: _liveFormat == 'm3u8'
-                                        ? AppTheme.accentGold
+                                        ? AppTheme.accentBlue
                                         : (isFocused
                                             ? AppTheme.surfaceHover
                                             : AppTheme.surfaceElevated),
                                     child: Text(
                                       'HLS (.m3u8)',
                                       style: TextStyle(
+                                        fontSize: 13,
                                         fontWeight: FontWeight.w700,
                                         color: _liveFormat == 'm3u8'
-                                            ? AppTheme.background
+                                            ? Colors.white
                                             : AppTheme.textPrimary,
                                       ),
                                     ),
@@ -1281,11 +1097,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 14),
                           Text(
                             'Rasio Aspek Default: ${_defaultAspectRatio.toUpperCase()}',
                             style: const TextStyle(
-                              fontSize: 13,
+                              fontSize: 12.5,
                               color: AppTheme.textSecondary,
                             ),
                           ),
@@ -1297,28 +1113,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 .map((ratio) {
                               final selected = _defaultAspectRatio == ratio;
                               return TvFocusable(
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(6),
                                 onPressed: () async {
                                   await StorageService.saveAspectRatio(ratio);
                                   setState(() => _defaultAspectRatio = ratio);
                                 },
                                 builder: (_, isFocused) => Container(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
+                                    horizontal: 11,
+                                    vertical: 7,
                                   ),
                                   color: selected
-                                      ? AppTheme.accentCyan
+                                      ? AppTheme.accentBlue
                                       : (isFocused
                                           ? AppTheme.surfaceHover
                                           : AppTheme.surfaceElevated),
                                   child: Text(
                                     ratio.toUpperCase(),
                                     style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
                                       color: selected
-                                          ? AppTheme.background
+                                          ? Colors.white
                                           : AppTheme.textPrimary,
                                     ),
                                   ),
@@ -1329,9 +1145,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     TvFocusable(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(7),
                       onPressed: () {
                         _loadLiveData(forceRefresh: true);
                         _vodLoaded = false;
@@ -1345,41 +1161,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       builder: (_, isFocused) => Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 15,
+                          horizontal: 16,
+                          vertical: 13,
                         ),
                         color: isFocused
-                            ? AppTheme.surfaceHover
-                            : AppTheme.surface,
-                        child: const Row(
+                            ? AppTheme.accentBlue
+                            : AppTheme.surfacePanel,
+                        child: Row(
                           children: [
-                            Icon(Icons.sync_rounded, color: AppTheme.accentCyan),
-                            SizedBox(width: 12),
+                            Icon(
+                              Icons.sync_rounded,
+                              color: isFocused
+                                  ? Colors.white
+                                  : AppTheme.accentBlueBright,
+                            ),
+                            const SizedBox(width: 12),
                             Text(
-                              'Segarkan Semua Playlist',
+                              'Perbarui Semua Playlist & EPG',
                               style: TextStyle(
-                                fontSize: 15,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary,
+                                color: isFocused
+                                    ? Colors.white
+                                    : AppTheme.textPrimary,
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     TvFocusable(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(7),
                       onPressed: _confirmLogout,
                       builder: (_, isFocused) => Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 15,
+                          horizontal: 16,
+                          vertical: 13,
                         ),
                         color: isFocused
                             ? AppTheme.danger
-                            : AppTheme.danger.withAlpha(45),
+                            : AppTheme.danger.withAlpha(40),
                         child: Row(
                           children: [
                             Icon(
@@ -1390,7 +1213,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             Text(
                               'Logout & Ganti Akun Xtream',
                               style: TextStyle(
-                                fontSize: 15,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w700,
                                 color: isFocused ? Colors.white : AppTheme.danger,
                               ),
@@ -1408,201 +1231,81 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+}
 
-  Widget _buildEmptyState(String message) {
-    return Center(
-      child: Text(
-        message,
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 15, color: AppTheme.textSecondary),
-      ),
-    );
-  }
+class _SearchSectionTitle extends StatelessWidget {
+  final String text;
+  const _SearchSectionTitle(this.text);
 
-  Widget _buildErrorState(String message, VoidCallback onRetry) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.cloud_off_rounded,
-            size: 48,
-            color: AppTheme.danger,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 15),
-          ),
-          const SizedBox(height: 16),
-          TvFocusable(
-            onPressed: onRetry,
-            builder: (_, isFocused) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-              color: isFocused ? AppTheme.accentGoldBright : AppTheme.accentGold,
-              child: const Text(
-                'Coba Lagi',
-                style: TextStyle(
-                  color: AppTheme.background,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ],
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontSize: 14.5,
+        fontWeight: FontWeight.w700,
+        color: AppTheme.accentBlueBright,
       ),
     );
   }
 }
 
-class _PosterCard extends StatelessWidget {
+class _SearchPosterTile extends StatelessWidget {
   final String title;
   final String imageUrl;
-  final String rating;
-  final String badge;
-  final bool isFavorite;
   final IconData fallbackIcon;
   final VoidCallback onPressed;
 
-  const _PosterCard({
+  const _SearchPosterTile({
     required this.title,
     required this.imageUrl,
-    required this.rating,
-    required this.badge,
-    required this.isFavorite,
     required this.fallbackIcon,
     required this.onPressed,
   });
 
   @override
   Widget build(BuildContext context) {
-    return TvFocusable(
-      borderRadius: BorderRadius.circular(14),
-      focusScale: 1.05,
-      onPressed: onPressed,
-      builder: (_, isFocused) {
-        return Container(
-          color: isFocused ? AppTheme.surfaceElevated : AppTheme.surface,
+    return SizedBox(
+      width: 118,
+      height: 184,
+      child: TvFocusable(
+        borderRadius: BorderRadius.circular(7),
+        focusBorderColor: AppTheme.focusHighlight,
+        focusScale: 1.04,
+        onPressed: onPressed,
+        builder: (_, isFocused) => Container(
+          color: AppTheme.surfacePanel,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (imageUrl.isNotEmpty)
-                      CachedNetworkImage(
+                child: imageUrl.isNotEmpty
+                    ? CachedNetworkImage(
                         imageUrl: imageUrl,
                         fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => Container(
-                          color: AppTheme.background,
-                          child: Icon(
-                            fallbackIcon,
-                            size: 42,
-                            color: AppTheme.textMuted,
-                          ),
-                        ),
+                        errorWidget: (_, __, ___) =>
+                            Icon(fallbackIcon, color: AppTheme.textMuted),
                       )
-                    else
-                      Container(
-                        color: AppTheme.background,
-                        child: Icon(
-                          fallbackIcon,
-                          size: 42,
-                          color: AppTheme.textMuted,
-                        ),
-                      ),
-                    if (rating.isNotEmpty)
-                      Positioned(
-                        top: 8,
-                        left: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withAlpha(190),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.star_rounded,
-                                color: AppTheme.accentGoldBright,
-                                size: 13,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                rating,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (isFavorite)
-                      const Positioned(
-                        top: 8,
-                        right: 8,
-                        child: Icon(
-                          Icons.star_rounded,
-                          color: AppTheme.accentGoldBright,
-                          size: 20,
-                        ),
-                      ),
-                    if (badge.isNotEmpty)
-                      Positioned(
-                        bottom: 8,
-                        right: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.accentCyan.withAlpha(220),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            badge,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.background,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                    : Icon(fallbackIcon, color: AppTheme.textMuted),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 9,
-                ),
+              Container(
+                padding: const EdgeInsets.all(6),
+                color: isFocused ? AppTheme.accentBlue : AppTheme.surfacePanel,
                 child: Text(
                   title,
-                  maxLines: 2,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: isFocused ? FontWeight.w700 : FontWeight.w600,
-                    color: AppTheme.textPrimary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: isFocused ? Colors.white : AppTheme.textPrimary,
                   ),
                 ),
               ),
             ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -1621,19 +1324,19 @@ class _FilterChipButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TvFocusable(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(6),
       onPressed: onPressed,
       builder: (_, isFocused) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         color: selected
-            ? AppTheme.accentGold
-            : (isFocused ? AppTheme.surfaceHover : AppTheme.surface),
+            ? AppTheme.accentBlue
+            : (isFocused ? AppTheme.surfaceHover : AppTheme.surfacePanel),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 12.5,
             fontWeight: FontWeight.w700,
-            color: selected ? AppTheme.background : AppTheme.textPrimary,
+            color: selected ? Colors.white : AppTheme.textPrimary,
           ),
         ),
       ),
@@ -1650,16 +1353,16 @@ class _InfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 210,
+            width: 205,
             child: Text(
               label,
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 13,
                 color: AppTheme.textSecondary,
               ),
             ),
@@ -1668,7 +1371,7 @@ class _InfoRow extends StatelessWidget {
             child: Text(
               value.isEmpty ? '-' : value,
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w600,
                 color: AppTheme.textPrimary,
               ),

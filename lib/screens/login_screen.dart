@@ -126,14 +126,7 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: AppTheme.background,
       body: Container(
         decoration: const BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment(-0.5, -0.4),
-            radius: 1.2,
-            colors: [
-              Color(0xFF17223B),
-              AppTheme.background,
-            ],
-          ),
+          color: AppTheme.background,
         ),
         child: SafeArea(
           child: Row(
@@ -153,37 +146,26 @@ class _LoginScreenState extends State<LoginScreen> {
                       Row(
                         children: [
                           Container(
-                            width: 64,
-                            height: 64,
+                            width: 58,
+                            height: 58,
                             decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [
-                                  AppTheme.accentGold,
-                                  AppTheme.accentGoldBright,
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(16),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppTheme.accentGold.withAlpha(80),
-                                  blurRadius: 20,
-                                ),
-                              ],
+                              color: AppTheme.accentBlue,
+                              borderRadius: BorderRadius.circular(8),
                             ),
                             child: const Icon(
                               Icons.star_rounded,
-                              color: AppTheme.background,
-                              size: 40,
+                              color: Colors.white,
+                              size: 36,
                             ),
                           ),
-                          const SizedBox(width: 18),
+                          const SizedBox(width: 16),
                           const Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 'Ringo Star',
                                 style: TextStyle(
-                                  fontSize: 34,
+                                  fontSize: 32,
                                   fontWeight: FontWeight.w800,
                                   color: AppTheme.textPrimary,
                                 ),
@@ -191,9 +173,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               Text(
                                 'Native Android TV IPTV Player',
                                 style: TextStyle(
-                                  fontSize: 15,
-                                  color: AppTheme.accentCyan,
-                                  fontWeight: FontWeight.w500,
+                                  fontSize: 14,
+                                  color: AppTheme.accentBlueBright,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ],
@@ -250,22 +232,15 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: FocusTraversalGroup(
                       policy: OrderedTraversalPolicy(),
                       child: Container(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        padding: const EdgeInsets.all(28),
+                        constraints: const BoxConstraints(maxWidth: 500),
+                        padding: const EdgeInsets.all(24),
                         decoration: BoxDecoration(
-                          color: AppTheme.surface.withAlpha(235),
-                          borderRadius: BorderRadius.circular(20),
+                          color: AppTheme.surfacePanel,
+                          borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: AppTheme.borderSubtle,
-                            width: 1.4,
+                            width: 1,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withAlpha(120),
-                              blurRadius: 32,
-                              offset: const Offset(0, 12),
-                            ),
-                          ],
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -346,34 +321,23 @@ class _LoginScreenState extends State<LoginScreen> {
                             const SizedBox(height: 22),
                             TvFocusable(
                               focusNode: _loginButtonFocus,
-                              focusScale: 1.03,
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(7),
+                              focusBorderColor: AppTheme.focusHighlight,
                               onPressed: _submitLogin,
                               builder: (context, isFocused) {
                                 return Container(
-                                  height: 52,
+                                  height: 48,
                                   alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: isFocused
-                                          ? [
-                                              AppTheme.accentGoldBright,
-                                              AppTheme.accentGold,
-                                            ]
-                                          : [
-                                              AppTheme.accentGold,
-                                              const Color(0xFFD97706),
-                                            ],
-                                    ),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
+                                  color: isFocused
+                                      ? AppTheme.accentBlueBright
+                                      : AppTheme.accentBlue,
                                   child: _isLoading
                                       ? const SizedBox(
-                                          width: 24,
-                                          height: 24,
+                                          width: 22,
+                                          height: 22,
                                           child: CircularProgressIndicator(
-                                            strokeWidth: 2.8,
-                                            color: AppTheme.background,
+                                            strokeWidth: 2.5,
+                                            color: Colors.white,
                                           ),
                                         )
                                       : const Row(
@@ -382,16 +346,16 @@ class _LoginScreenState extends State<LoginScreen> {
                                           children: [
                                             Icon(
                                               Icons.login_rounded,
-                                              color: AppTheme.background,
-                                              size: 22,
+                                              color: Colors.white,
+                                              size: 20,
                                             ),
                                             SizedBox(width: 10),
                                             Text(
                                               'Masuk ke Ringo Star',
                                               style: TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.w800,
-                                                color: AppTheme.background,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.white,
                                               ),
                                             ),
                                           ],

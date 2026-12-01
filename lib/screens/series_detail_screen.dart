@@ -326,7 +326,7 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
                           final isSelected = seasonNum == _selectedSeason;
                           return TvFocusable(
                             autofocus: index == 0,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(7),
                             onPressed: () {
                               setState(() => _selectedSeason = seasonNum);
                             },
@@ -340,7 +340,7 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
                                   vertical: 10,
                                 ),
                                 color: isSelected
-                                    ? AppTheme.accentGold
+                                    ? AppTheme.accentBlue
                                     : (isFocused
                                         ? AppTheme.surfaceHover
                                         : AppTheme.surfaceElevated),
@@ -350,7 +350,7 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
                                     color: isSelected
-                                        ? AppTheme.background
+                                        ? Colors.white
                                         : AppTheme.textPrimary,
                                   ),
                                 ),
@@ -386,15 +386,15 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         color: isFocused
-                                            ? AppTheme.accentGold
+                                            ? AppTheme.accentBlue
                                             : AppTheme.surfaceElevated,
-                                        borderRadius: BorderRadius.circular(10),
+                                        borderRadius: BorderRadius.circular(7),
                                       ),
                                       child: Icon(
                                         Icons.play_arrow_rounded,
                                         color: isFocused
-                                            ? AppTheme.background
-                                            : AppTheme.accentGoldBright,
+                                            ? Colors.white
+                                            : AppTheme.accentBlueBright,
                                         size: 28,
                                       ),
                                     ),

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../models/xtream_models.dart';
 import '../theme/app_theme.dart';
 import 'tv_focusable.dart';
 
 enum TvNavSection {
+  search,
   liveTv,
   movies,
   series,
@@ -18,14 +20,15 @@ class _NavItemSpec {
   const _NavItemSpec(this.section, this.label, this.icon);
 }
 
-/// Sidebar kiri yang otomatis melebar saat fokus di menu navigasi,
-/// dan menyusut menjadi icon rail saat fokus berpindah ke konten.
+/// Panel navigasi kiri bergaya TiviMate:
+/// - Ramping (62px) hanya menampilkan ikon saat fokus berada di konten.
+/// - Melebar (232px) saat fokus masuk ke panel kiri, menampilkan label lengkap dan sisa masa aktif akun.
 class TvSidebar extends StatelessWidget {
   final TvNavSection selectedSection;
   final bool isExpanded;
   final ValueChanged<bool> onSidebarFocusChanged;
   final ValueChanged<TvNavSection> onSelectSection;
-  final String username;
+  final XtreamUserInfo userInfo;
   final Map<TvNavSection, FocusNode> itemFocusNodes;
 
   const TvSidebar({
@@ -34,16 +37,17 @@ class TvSidebar extends StatelessWidget {
     required this.isExpanded,
     required this.onSidebarFocusChanged,
     required this.onSelectSection,
-    required this.username,
+    required this.userInfo,
     required this.itemFocusNodes,
   });
 
   static const List<_NavItemSpec> _items = [
+    _NavItemSpec(TvNavSection.search, 'Search', Icons.search_rounded),
     _NavItemSpec(TvNavSection.liveTv, 'Live TV', Icons.live_tv_rounded),
-    _NavItemSpec(TvNavSection.movies, 'Movies (VOD)', Icons.movie_creation_rounded),
+    _NavItemSpec(TvNavSection.movies, 'Movies', Icons.movie_creation_rounded),
     _NavItemSpec(TvNavSection.series, 'Series', Icons.tv_rounded),
-    _NavItemSpec(TvNavSection.favorites, 'Favorit', Icons.star_rounded),
-    _NavItemSpec(TvNavSection.settings, 'Pengaturan', Icons.settings_rounded),
+    _NavItemSpec(TvNavSection.favorites, 'Favorites', Icons.star_rounded),
+    _NavItemSpec(TvNavSection.settings, 'Settings', Icons.settings_rounded),
   ];
 
   @override
@@ -54,21 +58,21 @@ class TvSidebar extends StatelessWidget {
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
+          duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          width: isExpanded ? 236 : 78,
-          decoration: const BoxDecoration(
-            color: AppTheme.surface,
-            border: Border(
-              right: BorderSide(color: AppTheme.borderSubtle, width: 1.2),
+          width: isExpanded ? 232 : 62,
+          decoration: BoxDecoration(
+            color: isExpanded ? AppTheme.surfacePanel : AppTheme.surface,
+            border: const Border(
+              right: BorderSide(color: AppTheme.borderSubtle, width: 1),
             ),
           ),
           child: Column(
             children: [
-              // Header Brand Ringo Star
+              // Brand Header
               Container(
-                height: 76,
-                padding: EdgeInsets.symmetric(horizontal: isExpanded ? 18 : 0),
+                height: 64,
+                padding: EdgeInsets.symmetric(horizontal: isExpanded ? 16 : 0),
                 alignment: isExpanded ? Alignment.centerLeft : Alignment.center,
                 decoration: const BoxDecoration(
                   border: Border(
@@ -81,47 +85,43 @@ class TvSidebar extends StatelessWidget {
                       : MainAxisAlignment.center,
                   children: [
                     Container(
-                      width: 40,
-                      height: 40,
+                      width: 34,
+                      height: 34,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [AppTheme.accentGold, AppTheme.accentGoldBright],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
+                        color: AppTheme.accentBlue,
+                        borderRadius: BorderRadius.circular(7),
                       ),
                       child: const Icon(
                         Icons.star_rounded,
-                        color: AppTheme.background,
-                        size: 26,
+                        color: Colors.white,
+                        size: 22,
                       ),
                     ),
                     if (isExpanded) ...[
                       const SizedBox(width: 12),
-                      Expanded(
+                      const Expanded(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'Ringo Star',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
                                 color: AppTheme.textPrimary,
-                                letterSpacing: 0.3,
                               ),
                             ),
                             Text(
-                              username.isNotEmpty ? username : 'Android TV',
+                              'IPTV Player',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.accentCyan,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.accentBlueBright,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ],
@@ -131,50 +131,48 @@ class TvSidebar extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              // Daftar Menu Navigasi
+              const SizedBox(height: 12),
+              // Item Menu
               Expanded(
                 child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                   itemCount: _items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  separatorBuilder: (_, __) => const SizedBox(height: 4),
                   itemBuilder: (context, index) {
                     final spec = _items[index];
                     final isSelected = spec.section == selectedSection;
 
                     return TvFocusable(
                       focusNode: itemFocusNodes[spec.section],
-                      borderRadius: BorderRadius.circular(12),
-                      focusScale: 1.03,
+                      borderRadius: BorderRadius.circular(7),
+                      focusBorderColor: AppTheme.focusHighlight,
+                      borderWidth: 1.8,
                       onPressed: () => onSelectSection(spec.section),
                       onFocus: () => onSelectSection(spec.section),
                       builder: (context, isFocused) {
                         final bgColor = isFocused
-                            ? AppTheme.accentGold.withAlpha(42)
+                            ? AppTheme.accentBlue
                             : (isSelected
                                 ? AppTheme.surfaceElevated
                                 : Colors.transparent);
                         final fgColor = isFocused
-                            ? AppTheme.accentGoldBright
+                            ? Colors.white
                             : (isSelected
                                 ? AppTheme.textPrimary
                                 : AppTheme.textSecondary);
 
                         return Container(
-                          height: 50,
+                          height: 46,
                           padding: EdgeInsets.symmetric(
-                            horizontal: isExpanded ? 14 : 0,
+                            horizontal: isExpanded ? 12 : 0,
                           ),
-                          decoration: BoxDecoration(
-                            color: bgColor,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                          color: bgColor,
                           child: Row(
                             mainAxisAlignment: isExpanded
                                 ? MainAxisAlignment.start
                                 : MainAxisAlignment.center,
                             children: [
-                              Icon(spec.icon, color: fgColor, size: 24),
+                              Icon(spec.icon, color: fgColor, size: 22),
                               if (isExpanded) ...[
                                 const SizedBox(width: 14),
                                 Expanded(
@@ -183,7 +181,7 @@ class TvSidebar extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 15,
+                                      fontSize: 14,
                                       fontWeight: isSelected || isFocused
                                           ? FontWeight.w700
                                           : FontWeight.w500,
@@ -191,13 +189,13 @@ class TvSidebar extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                if (isSelected)
+                                if (isSelected && !isFocused)
                                   Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: const BoxDecoration(
-                                      color: AppTheme.accentGoldBright,
-                                      shape: BoxShape.circle,
+                                    width: 4,
+                                    height: 18,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.accentBlue,
+                                      borderRadius: BorderRadius.circular(2),
                                     ),
                                   ),
                               ],
@@ -209,16 +207,73 @@ class TvSidebar extends StatelessWidget {
                   },
                 ),
               ),
+              // Kartu Ringkas Sisa Masa Aktif Akun saat sidebar melebar
               if (isExpanded)
-                const Padding(
-                  padding: EdgeInsets.all(14),
-                  child: Text(
-                    'D-Pad Kanan untuk konten',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textMuted,
-                    ),
+                Container(
+                  margin: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: AppTheme.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.verified_user_rounded,
+                            size: 14,
+                            color: userInfo.isActive
+                                ? AppTheme.success
+                                : AppTheme.danger,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              userInfo.username,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Aktif: ${userInfo.remainingDaysLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppTheme.accentBlueBright,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Exp: ${userInfo.formattedExpDate}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Koneksi: ${userInfo.activeCons}/${userInfo.maxConnections}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],
