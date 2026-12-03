@@ -12,6 +12,7 @@ import '../services/player_manager.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
+import 'audio_sync_dialog.dart';
 import 'tv_focusable.dart';
 
 class _AspectPreset {
@@ -2443,6 +2444,16 @@ class TiviMateLiveViewState extends State<TiviMateLiveView> {
                   icon: Icons.subtitles_rounded,
                   label: 'Subtitles',
                   onPressed: () => _openTrackPicker(isAudio: false),
+                ),
+                const SizedBox(height: 6),
+                _QuickMenuItem(
+                  icon: Icons.sync_rounded,
+                  label:
+                      'Sinkronisasi Audio (${formatAudioDelayMs(MediaPlayerManager.instance.audioDelayMs)})',
+                  onPressed: () async {
+                    await showAudioSyncDialog(context);
+                    if (mounted) setState(() {});
+                  },
                 ),
                 const SizedBox(height: 6),
                 _QuickMenuItem(

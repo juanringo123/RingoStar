@@ -42,25 +42,68 @@ String decoderModeLabel(String mode) {
   }
 }
 
-/// Mengonfigurasi properti native libmpv agar playback IPTV di Android TV mulus tanpa stutter.
+String audioOutputLabel(String ao) {
+  return ao == 'opensles' ? 'OpenSL ES' : 'AudioTrack (Android TV)';
+}
+
+String formatAudioDelayMs(int ms) {
+  if (ms == 0) return '0 ms';
+  return ms > 0 ? '+$ms ms' : '$ms ms';
+}
+
+/// Menerapkan offset audio (dalam milidetik) ke libmpv secara real-time tanpa reload stream.
+Future<void> applyAudioDelayMs(Player player, int delayMs) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return;
+  final seconds = (delayMs.clamp(-2000, 2000) / 1000.0).toStringAsFixed(3);
+  try {
+    await platform.setProperty('audio-delay', seconds);
+  } catch (_) {}
+}
+
+/// Mengonfigurasi properti native libmpv agar playback IPTV di Android TV mulus,
+/// audio dan video tetap sinkron tanpa delay, dan buffer disimpan di RAM-only.
 /// Catatan: Jangan menyetel `hwdec` di sini agar tidak menimpa `VideoControllerConfiguration`.
-Future<void> configureIptvPlayer(Player player) async {
+Future<void> configureIptvPlayer(
+  Player player, {
+  String audioOutput = 'audiotrack',
+  int audioDelayMs = 0,
+}) async {
   final platform = player.platform;
   if (platform is! NativePlayer) return;
 
-  const props = <String, String>{
+  final delaySeconds =
+      (audioDelayMs.clamp(-2000, 2000) / 1000.0).toStringAsFixed(3);
+
+  final props = <String, String>{
+    // Output & sinkronisasi Audio/Video Android TV
+    'ao': audioOutput,
+    'audio-buffer': '0.1',
+    'audio-stream-silence': 'yes',
+    'initial-audio-sync': 'yes',
+    'autosync': '30',
+    'video-sync': 'audio',
+    'framedrop': 'decoder+vo',
+    'vd-lavc-framedrop': 'nonref',
+    'hr-seek': 'yes',
+    'hr-seek-framedrop': 'yes',
+    'mc': '2.0',
+    'correct-pts': 'yes',
+    'audio-delay': delaySeconds,
+
+    // Demuxer & buffer RAM-only (maksimal 48 MiB, tanpa disk cache)
     'cache': 'yes',
     'cache-on-disk': 'no',
-    'cache-secs': '6',
+    'cache-secs': '4',
     'cache-pause': 'yes',
     'cache-pause-initial': 'yes',
-    'cache-pause-wait': '1.5',
+    'cache-pause-wait': '1.0',
     'demuxer-max-bytes': '48MiB',
     'demuxer-max-back-bytes': '12MiB',
-    'demuxer-readahead-secs': '6',
+    'demuxer-readahead-secs': '5',
+    'demuxer-lavf-analyzeduration': '2',
+    'demuxer-lavf-probesize': '2000000',
     'network-timeout': '15',
-    'video-sync': 'audio',
-    'framedrop': 'vo',
     'deinterlace': 'no',
     'vd-lavc-fast': 'yes',
     'stream-lavf-o':

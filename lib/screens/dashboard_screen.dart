@@ -83,6 +83,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   String _liveFormat = 'ts';
   String _defaultAspectRatio = 'fit';
   String _decoderMode = 'hw_plus';
+  String _audioOutput = 'audiotrack';
+  int _audioDelayMs = 0;
   int _cacheSizeBytes = 0;
   bool _loadingCacheSize = false;
   bool _clearingCache = false;
@@ -116,6 +118,27 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  Future<void> _switchAudioOutput(String ao) async {
+    if (_audioOutput == ao && MediaPlayerManager.instance.isReady) return;
+    if (mounted) {
+      setState(() {
+        _audioOutput = ao;
+        _playerReady = false;
+      });
+    }
+    await MediaPlayerManager.instance.switchAudioOutput(ao);
+    if (mounted) {
+      setState(() => _playerReady = MediaPlayerManager.instance.isReady);
+    }
+  }
+
+  Future<void> _updateAudioDelay(int nextMs) async {
+    await MediaPlayerManager.instance.setAudioDelayMs(nextMs);
+    if (mounted) {
+      setState(() => _audioDelayMs = MediaPlayerManager.instance.audioDelayMs);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
@@ -128,8 +151,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     _liveFormat = await StorageService.loadLiveFormat();
     _defaultAspectRatio = await StorageService.loadAspectRatio();
     _decoderMode = await StorageService.loadDecoderMode();
+    _audioOutput = await StorageService.loadAudioOutput();
+    _audioDelayMs = await StorageService.loadAudioDelayMs();
     await MediaPlayerManager.instance.ensureInitialized(
       decoderMode: _decoderMode,
+      audioOutput: _audioOutput,
+      audioDelayMs: _audioDelayMs,
     );
     if (mounted) {
       setState(() => _playerReady = MediaPlayerManager.instance.isReady);
@@ -260,6 +287,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (mounted) setState(() => _favorites = list);
       });
     } else if (section == TvNavSection.settings) {
+      setState(() {
+        _audioOutput = MediaPlayerManager.instance.audioOutput;
+        _audioDelayMs = MediaPlayerManager.instance.audioDelayMs;
+      });
       _refreshCacheSize();
     }
   }
@@ -1324,6 +1355,159 @@ class _DashboardScreenState extends State<DashboardScreen>
                               fontSize: 11,
                               color: AppTheme.textMuted,
                             ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Output Audio: ${audioOutputLabel(_audioOutput)}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TvFocusable(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onPressed: () =>
+                                      _switchAudioOutput('audiotrack'),
+                                  builder: (_, isFocused) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                    alignment: Alignment.center,
+                                    color: _audioOutput == 'audiotrack'
+                                        ? AppTheme.accentBlue
+                                        : (isFocused
+                                            ? AppTheme.surfaceHover
+                                            : AppTheme.surfaceElevated),
+                                    child: Text(
+                                      'AudioTrack',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _audioOutput == 'audiotrack'
+                                            ? Colors.white
+                                            : AppTheme.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TvFocusable(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onPressed: () =>
+                                      _switchAudioOutput('opensles'),
+                                  builder: (_, isFocused) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                    alignment: Alignment.center,
+                                    color: _audioOutput == 'opensles'
+                                        ? AppTheme.accentBlue
+                                        : (isFocused
+                                            ? AppTheme.surfaceHover
+                                            : AppTheme.surfaceElevated),
+                                    child: Text(
+                                      'OpenSL ES',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _audioOutput == 'opensles'
+                                            ? Colors.white
+                                            : AppTheme.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Sinkronisasi Audio (Offset): ${formatAudioDelayMs(_audioDelayMs)}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TvFocusable(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onPressed: () =>
+                                      _updateAudioDelay(_audioDelayMs - 50),
+                                  builder: (_, isFocused) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    alignment: Alignment.center,
+                                    color: isFocused
+                                        ? AppTheme.accentBlue
+                                        : AppTheme.surfaceElevated,
+                                    child: const Text(
+                                      '-50 ms',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TvFocusable(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onPressed: () => _updateAudioDelay(0),
+                                  builder: (_, isFocused) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    alignment: Alignment.center,
+                                    color: isFocused
+                                        ? AppTheme.accentBlue
+                                        : AppTheme.surfaceElevated,
+                                    child: const Text(
+                                      'Reset',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TvFocusable(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onPressed: () =>
+                                      _updateAudioDelay(_audioDelayMs + 50),
+                                  builder: (_, isFocused) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    alignment: Alignment.center,
+                                    color: isFocused
+                                        ? AppTheme.accentBlue
+                                        : AppTheme.surfaceElevated,
+                                    child: const Text(
+                                      '+50 ms',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

@@ -6,10 +6,12 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/xtream_models.dart';
+import '../services/mpv_config.dart';
 import '../services/player_manager.dart';
 import '../services/storage_service.dart';
 import '../services/xtream_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/audio_sync_dialog.dart';
 import '../widgets/tv_focusable.dart';
 
 enum PlayerMediaType { live, vod, series }
@@ -1248,6 +1250,20 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       label: 'Subtitle',
                                       onPressed: () =>
                                           _openTrackPicker(isAudio: false),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    _ControlButton(
+                                      icon: Icons.sync_rounded,
+                                      label:
+                                          'Audio Sync (${formatAudioDelayMs(MediaPlayerManager.instance.audioDelayMs)})',
+                                      onPressed: () async {
+                                        _overlayTimer?.cancel();
+                                        await showAudioSyncDialog(context);
+                                        if (mounted) {
+                                          setState(() {});
+                                          _scheduleOverlayHide();
+                                        }
+                                      },
                                     ),
                                     if (widget.mediaType ==
                                         PlayerMediaType.live) ...[

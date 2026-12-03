@@ -11,6 +11,8 @@ class StorageService {
   static const String _keyLiveFormat = 'ringo_star_live_format';
   static const String _keyAspectRatio = 'ringo_star_aspect_ratio';
   static const String _keyDecoderMode = 'ringo_star_decoder_mode';
+  static const String _keyAudioDelayMs = 'ringo_star_audio_delay_ms';
+  static const String _keyAudioOutput = 'ringo_star_audio_output';
 
   static Future<XtreamCredentials?> loadCredentials() async {
     final prefs = await SharedPreferences.getInstance();
@@ -105,5 +107,30 @@ class StorageService {
   static Future<void> saveDecoderMode(String mode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyDecoderMode, mode);
+  }
+
+  /// Offset sinkronisasi audio dalam milidetik (-2000 .. +2000 ms).
+  static Future<int> loadAudioDelayMs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ms = prefs.getInt(_keyAudioDelayMs) ?? 0;
+    return ms.clamp(-2000, 2000);
+  }
+
+  static Future<void> saveAudioDelayMs(int ms) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_keyAudioDelayMs, ms.clamp(-2000, 2000));
+  }
+
+  /// Output audio Android TV: 'audiotrack' (default) atau 'opensles'.
+  static Future<String> loadAudioOutput() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ao = prefs.getString(_keyAudioOutput);
+    if (ao == 'audiotrack' || ao == 'opensles') return ao!;
+    return 'audiotrack';
+  }
+
+  static Future<void> saveAudioOutput(String ao) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyAudioOutput, ao);
   }
 }
